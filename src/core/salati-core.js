@@ -541,8 +541,7 @@
     return params;
   }
 
-  // adhan يحسب المواقيت حسب منطقة الجهاز الزمنية. عند اختيار مدينة في منطقة
-  // زمنية أخرى نحتاج تصحيح اللحظة الناتجة إلى توقيت تلك المدينة.
+  // فرق المنطقة الزمنية عن UTC بالدقائق عند لحظة معيّنة.
   function zonedOffsetMinutes(date, timeZone) {
     try {
       const parts = new Intl.DateTimeFormat('en-US', {
@@ -570,20 +569,9 @@
     }
   }
 
-  function correctInstant(ms, settings, aware) {
-    if (!aware) return ms;
-    const timeZone = settings?.location?.timezone || 'UTC';
-    const hostOffset = -new Date(ms).getTimezoneOffset();
-    const targetOffset = zonedOffsetMinutes(new Date(ms), timeZone);
-    let corrected = ms + (hostOffset - targetOffset) * 60_000;
-    const refinedOffset = zonedOffsetMinutes(new Date(corrected), timeZone);
-    if (refinedOffset !== targetOffset) {
-      corrected = ms + (hostOffset - refinedOffset) * 60_000;
-    }
-    return corrected;
-  }
-
-  function calculateForAnchor(lib, settings, anchor, options = {}) {
+  // adhan تُرجع لحظات UTC مطلقة مهما كانت منطقة الجهاز، فلا يلزم أي تصحيح؛
+  // المنطقة الزمنية للمدينة تُستخدم عند العرض وتحديد اليوم فقط.
+  function calculateForAnchor(lib, settings, anchor) {
     const { Coordinates, PrayerTimes } = lib;
     const coords = new Coordinates(settings.location.lat, settings.location.lng);
     const times = new PrayerTimes(coords, anchor, buildParams(lib, settings));
@@ -593,8 +581,7 @@
       if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
         out[key] = null;
       } else {
-        const ms = correctInstant(value.getTime(), settings, options.timezoneAware);
-        out[key] = new Date(ms).toISOString();
+        out[key] = value.toISOString();
       }
     }
     return out;
@@ -603,41 +590,28 @@
   function buildDayPayload(lib, settings, options = {}) {
     const now = Number.isFinite(options.now) ? options.now : Date.now();
     const tz = settings.location.timezone || 'UTC';
-    const calcOptions = { timezoneAware: !!options.timezoneAware };
-    const todayAnchor = anchorForDate(tz, 0, now);
-    const times = calculateForAnchor(lib, settings, todayAnchor, calcOptions);
+    const dayTimes = (offset) => calculateForAnchor(lib, settings, anchorForDate(tz, offset, now));
+    const times = dayTimes(0);
+    const yesterday = dayTimes(-1);
 
-    let nextKey = null;
-    let prevKey = null;
-    let nextIso = null;
-    let prevIso = null;
-    let nextIsTomorrow = false;
+    // تسلسل زمني متصل عبر الأيام: العشاء قد تدخل بعد منتصف الليل صيفاً في المدن
+    // الشمالية، فتبقى عشاء الأمس هي القادمة حتى يدخل وقتها.
+    const timeline = [
+      { key: 'maghrib', iso: yesterday.maghrib },
+      { key: 'isha', iso: yesterday.isha },
+      ...NEXT_KEYS.map((key) => ({ key, iso: times[key] })),
+      { key: 'fajr', iso: dayTimes(1).fajr, tomorrow: true }
+    ]
+      .filter((item) => item.iso)
+      .sort((a, b) => Date.parse(a.iso) - Date.parse(b.iso));
+    const next = timeline.find((item) => Date.parse(item.iso) > now);
+    const prev = timeline.filter((item) => Date.parse(item.iso) <= now).pop();
 
-    for (const key of NEXT_KEYS) {
-      const ms = times[key] ? Date.parse(times[key]) : NaN;
-      if (Number.isNaN(ms)) continue;
-      if (ms > now && !nextKey) {
-        nextKey = key;
-        nextIso = times[key];
-      }
-      if (ms <= now) {
-        prevKey = key;
-        prevIso = times[key];
-      }
-    }
-
-    if (!nextKey) {
-      const tomorrow = calculateForAnchor(lib, settings, anchorForDate(tz, 1, now), calcOptions);
-      nextKey = 'fajr';
-      nextIso = tomorrow.fajr;
-      prevKey = 'isha';
-      prevIso = times.isha;
-      nextIsTomorrow = true;
-    } else if (!prevIso) {
-      const yesterday = calculateForAnchor(lib, settings, anchorForDate(tz, -1, now), calcOptions);
-      prevKey = 'isha';
-      prevIso = yesterday.isha;
-    }
+    const nextKey = next?.key || 'fajr';
+    const nextIso = next?.iso || null;
+    const nextIsTomorrow = next ? !!next.tomorrow : true;
+    const prevKey = prev?.key || 'isha';
+    const prevIso = prev?.iso || null;
 
     const methodId = resolveMethodId(settings, lib.CalculationMethod);
     return {
@@ -661,12 +635,24 @@
     };
   }
 
-  function monthData(lib, settings, year, month, options = {}) {
+  // مواقيت الأمس واليوم بتوقيت المدينة: تنبيهات ليلة الأمس قد تحين بعد منتصف الليل.
+  function recentDays(lib, settings, options = {}) {
+    const now = Number.isFinite(options.now) ? options.now : Date.now();
+    const tz = settings.location.timezone || 'UTC';
+    return [-1, 0].map((offset) => {
+      const anchor = anchorForDate(tz, offset, now);
+      return {
+        dateKey: dateKey({ year: anchor.getFullYear(), month: anchor.getMonth() + 1, day: anchor.getDate() }),
+        times: calculateForAnchor(lib, settings, anchor)
+      };
+    });
+  }
+
+  function monthData(lib, settings, year, month) {
     const daysInMonth = new Date(year, month, 0).getDate();
     const days = [];
-    const calcOptions = { timezoneAware: !!options.timezoneAware };
     for (let day = 1; day <= daysInMonth; day += 1) {
-      days.push({ day, times: calculateForAnchor(lib, settings, monthAnchor(year, month, day), calcOptions) });
+      days.push({ day, times: calculateForAnchor(lib, settings, monthAnchor(year, month, day)) });
     }
     const methodId = resolveMethodId(settings, lib.CalculationMethod);
     return {
@@ -791,14 +777,14 @@
     return next;
   }
 
-  function withAdhan(lib, options = {}) {
-    const calcOptions = { timezoneAware: !!options.timezoneAware };
+  function withAdhan(lib) {
     return {
       resolveMethodId: (settings) => resolveMethodId(settings, lib?.CalculationMethod),
       buildParams: (settings) => buildParams(lib, settings),
-      calculateForAnchor: (settings, anchor) => calculateForAnchor(lib, settings, anchor, calcOptions),
-      buildDayPayload: (settings, opts) => buildDayPayload(lib, settings, { ...opts, ...calcOptions }),
-      monthData: (settings, year, month, opts) => monthData(lib, settings, year, month, { ...opts, ...calcOptions }),
+      calculateForAnchor: (settings, anchor) => calculateForAnchor(lib, settings, anchor),
+      buildDayPayload: (settings, opts) => buildDayPayload(lib, settings, opts),
+      recentDays: (settings, opts) => recentDays(lib, settings, opts),
+      monthData: (settings, year, month) => monthData(lib, settings, year, month),
       sanitizeLocation: (location) => sanitizeLocation(location, lib)
     };
   }

@@ -621,14 +621,18 @@ function playAdhan(kind, prayerKey, timeISO, extra = {}) {
 function checkNotifications() {
   if (!settings) return;
   const payload = buildDayPayload();
+  const now = Date.now();
+  // عشاء الأمس قد تدخل بعد منتصف الليل، لذا نفحص يومين ونحتفظ بمعرّفاتهما معاً.
+  const days = PrayerCore.recentDays(settings, { now });
   if (notifiedDay !== payload.dateKey) {
     notifiedDay = payload.dateKey;
-    notified = new Set();
+    notified = new Set([...notified].filter((id) => days.some((day) => id.startsWith(`${day.dateKey}:`))));
   }
-  const now = Date.now();
 
-  for (const key of NEXT_KEYS) {
-    const iso = payload.times[key];
+  const candidates = days.flatMap((day) =>
+    NEXT_KEYS.map((key) => ({ key, iso: day.times[key], dayKey: day.dateKey }))
+  );
+  for (const { key, iso, dayKey } of candidates) {
     if (!iso) continue;
     const adhanMs = Date.parse(iso);
     if (Number.isNaN(adhanMs)) continue;
@@ -637,7 +641,7 @@ function checkNotifications() {
       const preMinutes = normalizePreAdhanMinutes(settings.preAdhanMinutes);
       if (preMinutes > 0) {
         const preMs = adhanMs - preMinutes * 60_000;
-        const preId = `${payload.dateKey}:${key}:pre`;
+        const preId = `${dayKey}:${key}:pre`;
         if (now >= preMs && now - preMs < 90_000 && !notified.has(preId)) {
           notified.add(preId);
           showNotification(
@@ -648,7 +652,7 @@ function checkNotifications() {
         }
       }
 
-      const adhanId = `${payload.dateKey}:${key}:adhan`;
+      const adhanId = `${dayKey}:${key}:adhan`;
       if (now >= adhanMs && now - adhanMs < 90_000 && !notified.has(adhanId)) {
         notified.add(adhanId);
         showNotification(`حان وقت صلاة ${PRAYER_NAMES[key]}`, notificationTimeText(iso));
@@ -662,7 +666,7 @@ function checkNotifications() {
       const leadMinutes = normalizeFocusLeadMinutes(settings.focusLeadMinutes);
       // موجب = قبل الأذان، صفر = معه، سالب = بعده (adhan - leadMinutes).
       const focusStartMs = adhanMs - leadMinutes * 60_000;
-      const focusId = `${payload.dateKey}:${key}:focus:${leadMinutes}`;
+      const focusId = `${dayKey}:${key}:focus:${leadMinutes}`;
       if (now >= focusStartMs && now - focusStartMs < 90_000 && !notified.has(focusId)) {
         notified.add(focusId);
         showFocusGlass({
@@ -677,7 +681,7 @@ function checkNotifications() {
 
       // الإخفاء عند الأذان يخصّ البداية قبل الأذان فقط؛ عنده أو بعده تنتهي بالمدة.
       if (settings.focusDismissOnAdhan !== false && leadMinutes > 0) {
-        const focusHideId = `${payload.dateKey}:${key}:focus-hide`;
+        const focusHideId = `${dayKey}:${key}:focus-hide`;
         if (now >= adhanMs && now - adhanMs < 90_000 && !notified.has(focusHideId)) {
           notified.add(focusHideId);
           hideFocusGlass('adhan');

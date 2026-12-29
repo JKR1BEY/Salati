@@ -1101,14 +1101,11 @@
       return;
     }
 
-    if (payload.sound === 'custom' && payload.customUrl) {
-      showAdhanBanner(title, subtitle, true, 0);
-      playCustom(payload.customUrl, volume, { showBanner: false });
-      return;
-    }
-
+    // التنبيه المسبق نغمة قصيرة دائماً؛ الأذان الكامل (المدمج أو الخاص) عند دخول الوقت فقط.
     if (!pre) {
-      const url = payload.soundUrl || soundAssetUrl(payload.sound);
+      const url = payload.sound === 'custom'
+        ? payload.customUrl
+        : payload.soundUrl || soundAssetUrl(payload.sound);
       if (url) {
         showAdhanBanner(title, subtitle, true, 0);
         playCustom(url, volume, { showBanner: false });

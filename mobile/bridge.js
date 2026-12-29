@@ -16,6 +16,7 @@ let Core = null;
 let PrayerCore = null;
 
 const SETTINGS_KEY = 'salati.settings.v1';
+const EXACT_ALARM_ASKED_KEY = 'salati.exactAlarmAsked.v1';
 const listeners = new Map();
 const FOCUS_NOTICE_BASE = 7_000_000;
 const TEST_NOTIFICATION_ID = 9_999_999;
@@ -94,6 +95,41 @@ async function ensureNotificationPermission(prompt = false) {
   }
 }
 
+// أول تشغيل: التنبيهات مفعّلة افتراضياً، فنطلب الإذن مرة واحدة ما دام لم يُحسم بعد.
+async function requestInitialNotificationPermission() {
+  if (!settings?.notifications) return;
+  try {
+    const status = await LocalNotifications.checkPermissions();
+    if (status?.display !== 'prompt') return;
+  } catch {
+    return;
+  }
+  if (!(await ensureNotificationPermission(true))) warnNotificationsBlocked();
+}
+
+function warnNotificationsBlocked() {
+  emit('toast', { message: 'إذن التنبيهات غير ممنوح. فعّله من إعدادات الجهاز لتصلك تنبيهات الصلاة.' });
+}
+
+// schedule() يفتح شاشة «المنبّهات والتذكيرات» في Android كلما كان الإذن غير ممنوح،
+// والعودة منها تعيد الجدولة. لذا نفحص الإذن بأنفسنا ونطلبه مرة واحدة فقط، ثم
+// نجدول تنبيهاً غير دقيق إن رُفض.
+async function canUseExactAlarms(askOnce = false) {
+  if (Capacitor.getPlatform() !== 'android') return true;
+  try {
+    let status = await LocalNotifications.checkExactNotificationSetting();
+    if (status?.exact_alarm === 'granted') return true;
+    if (!askOnce) return false;
+    const asked = await Preferences.get({ key: EXACT_ALARM_ASKED_KEY });
+    if (asked.value) return false;
+    await Preferences.set({ key: EXACT_ALARM_ASKED_KEY, value: '1' });
+    status = await LocalNotifications.changeExactNotificationSetting();
+    return status?.exact_alarm === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 async function cancelNotifications(ids) {
   if (!ids.length) return;
   try {
@@ -103,23 +139,13 @@ async function cancelNotifications(ids) {
   }
 }
 
-function cityDayStartMs(year, month, day, timeZone) {
-  const guess = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
-  const offset = Core.zonedOffsetMinutes(new Date(guess), timeZone || 'UTC');
-  return guess - offset * 60_000;
-}
-
-function upcomingDayStarts(timeZone, count = 7) {
+// ظهر كل يوم بتوقيت المدينة: مرجع آمن لتحديد اليوم حتى عند تغيّر التوقيت الصيفي.
+// نبدأ من الأمس لأن عشاء الليلة الماضية قد تدخل بعد منتصف الليل.
+function scheduleDays(timeZone, count = 7) {
   const parts = Core.cityDateParts(new Date(), timeZone || 'UTC');
-  const base = Date.UTC(parts.year, parts.month - 1, parts.day);
-  return Array.from({ length: count }, (_, index) => {
-    const date = new Date(base + index * 86_400_000);
-    return cityDayStartMs(
-      date.getUTCFullYear(),
-      date.getUTCMonth() + 1,
-      date.getUTCDate(),
-      timeZone
-    );
+  return Array.from({ length: count + 1 }, (_, index) => {
+    const guess = Date.UTC(parts.year, parts.month - 1, parts.day + index - 1, 12);
+    return guess - Core.zonedOffsetMinutes(new Date(guess), timeZone || 'UTC') * 60_000;
   });
 }
 
@@ -130,11 +156,14 @@ async function scheduleNotifications() {
   if (!(await ensureNotificationPermission())) return;
 
   const timeZone = settings.location.timezone || 'UTC';
+  const isExactNotification = await canUseExactAlarms(true);
   const notifications = [];
+  // أي موعد مضى يُسلَّم فوراً من الإضافة، لذا نقارن بالوقت الحقيقي لا ببداية اليوم.
+  const now = Date.now();
 
-  for (const dayStart of upcomingDayStarts(timeZone)) {
-    const payload = PrayerCore.buildDayPayload(settings, { now: dayStart });
-    const entries = Core.notificationSchedule(settings, payload, { now: dayStart });
+  for (const day of scheduleDays(timeZone)) {
+    const payload = PrayerCore.buildDayPayload(settings, { now: day });
+    const entries = Core.notificationSchedule(settings, payload, { now });
     for (const entry of entries) {
       const soundUrl = meta?.soundUrls?.[entry.sound] || null;
       notifications.push({
@@ -142,6 +171,7 @@ async function scheduleNotifications() {
         title: entry.title,
         body: entry.body,
         schedule: { at: new Date(entry.at), allowWhileIdle: true },
+        isExactNotification,
         sound: 'default',
         extra: {
           kind: entry.kind,
@@ -186,10 +216,11 @@ async function scheduleFocus() {
 
   const timeZone = settings.location.timezone || 'UTC';
   const permissionReady = await ensureNotificationPermission();
+  const isExactNotification = await canUseExactAlarms();
   const now = Date.now();
 
-  for (const [dayIndex, dayStart] of upcomingDayStarts(timeZone).entries()) {
-    const payload = PrayerCore.buildDayPayload(settings, { now: dayStart });
+  for (const [dayIndex, day] of scheduleDays(timeZone).entries()) {
+    const payload = PrayerCore.buildDayPayload(settings, { now: day });
     for (const [prayerIndex, key] of Core.NEXT_KEYS.entries()) {
       const iso = payload.times[key];
       const schedule = Core.focusSchedule(settings, { timeISO: iso });
@@ -226,6 +257,7 @@ async function scheduleFocus() {
                 title: 'شاشة التركيز',
                 body: 'سيُغلق شاشة التركيز بعد ٣٠ ثانية.',
                 schedule: { at: new Date(schedule.noticeAt), allowWhileIdle: true },
+                isExactNotification,
                 sound: 'default'
               }]
             });
@@ -303,8 +335,8 @@ async function bootstrap() {
   settings = normalizeSettings(stored);
   await persistSettings();
   setupListeners();
-  // جدولة الإشعارات لا يجب أن تُجمّد بدء الواجهة؛ الإذن يُطلب عند أول تفاعل
-  // صريح مع الإعدادات أو زر «تجربة التنبيه».
+  // جدولة الإشعارات وطلب الإذن لا يجب أن يُجمّدا بدء الواجهة.
+  scheduleChain = scheduleChain.then(requestInitialNotificationPermission);
   queueReschedule();
 }
 
@@ -427,7 +459,7 @@ const api = {
     settings = normalizeSettings({ ...settings, ...(patch || {}) });
     await persistSettings();
     if (settings.notifications && !wasEnabled) {
-      await ensureNotificationPermission(true);
+      if (!(await ensureNotificationPermission(true))) warnNotificationsBlocked();
     }
     queueReschedule();
     return { settings: { ...settings }, meta: { ...meta } };
@@ -482,6 +514,7 @@ const api = {
             Core.formatTime(PrayerCore.buildDayPayload(settings).times.fajr, settings)
           }`,
           schedule: { at: new Date(Date.now() + 1500), allowWhileIdle: true },
+          isExactNotification: await canUseExactAlarms(),
           sound: 'default',
           extra: {
             kind: 'pre',
@@ -632,8 +665,7 @@ const api = {
 export function initBridge(options = {}) {
   Core = window.SalatiCore;
   if (!Core) throw new Error('تعذّر تحميل نواة صلاتي المشتركة.');
-  // الهاتف قد يكون في منطقة زمنية مختلفة عن المدينة المختارة، لذا نفعّل التصحيح.
-  PrayerCore = Core.withAdhan(adhan, { timezoneAware: true });
+  PrayerCore = Core.withAdhan(adhan);
   meta = {
     version: `${pkg.version}-mobile`,
     platform: Capacitor.platform,

@@ -1,0 +1,62 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const adhan = require('adhan');
+const Core = require('../src/core/salati-core.js');
+
+const PrayerCore = Core.withAdhan(adhan);
+const CITIES = {
+  newYork: { name: 'نيويورك', countryCode: 'US', lat: 40.7128, lng: -74.006, timezone: 'America/New_York' },
+  ankara: { name: 'أنقرة', countryCode: 'TR', lat: 39.9334, lng: 32.8597, timezone: 'Europe/Istanbul' },
+  paris: { name: 'باريس', countryCode: 'FR', lat: 48.8566, lng: 2.3522, timezone: 'Europe/Paris' }
+};
+const settingsFor = (city, extra = {}) =>
+  Core.deepMerge(Core.DEFAULT_SETTINGS, { location: CITIES[city], ...extra });
+
+test('المواقيت لا تعتمد على المنطقة الزمنية للجهاز', () => {
+  const script = `
+    const Core = require(${JSON.stringify(path.join(__dirname, '../src/core/salati-core.js'))});
+    const P = Core.withAdhan(require(${JSON.stringify(require.resolve('adhan'))}));
+    const s = Core.deepMerge(Core.DEFAULT_SETTINGS, { location: ${JSON.stringify(CITIES.newYork)} });
+    const day = P.buildDayPayload(s, { now: Date.parse('2026-12-29T17:30:00Z') });
+    process.stdout.write(JSON.stringify([day.dateKey, day.times]));`;
+  const results = ['America/New_York', 'Europe/Istanbul', 'Asia/Tokyo'].map((TZ) =>
+    execFileSync(process.execPath, ['-e', script], { env: { ...process.env, TZ }, encoding: 'utf8' })
+  );
+  assert.equal(results[1], results[0]);
+  assert.equal(results[2], results[0]);
+  assert.equal(Core.time24(JSON.parse(results[0])[1].fajr, settingsFor('newYork')), '05:57');
+});
+
+test('عشاء ما بعد منتصف الليل تبقى القادمة حتى يدخل وقتها', () => {
+  const settings = settingsFor('paris');
+  const isha = PrayerCore.buildDayPayload(settings, { now: Date.parse('2026-06-21T12:00Z') }).times.isha;
+  const at = (offset) => PrayerCore.buildDayPayload(settings, { now: Date.parse(isha) + offset });
+
+  const before = at(-10 * 60_000);
+  assert.equal(before.dateKey, '2026-06-22');
+  assert.deepEqual([before.next.key, before.next.timeISO, before.next.prevKey], ['isha', isha, 'maghrib']);
+
+  const after = at(1000);
+  assert.deepEqual([after.next.key, after.next.prevKey, after.next.prevTimeISO], ['fajr', 'isha', isha]);
+  assert.ok(PrayerCore.recentDays(settings, { now: Date.parse(isha) }).some((day) => day.times.isha === isha));
+});
+
+test('تسلسل التالي والسابق في يوم عادي', () => {
+  const settings = settingsFor('ankara');
+  const nextAt = (iso) => PrayerCore.buildDayPayload(settings, { now: Date.parse(iso) }).next;
+  assert.deepEqual([nextAt('2026-12-29T10:30Z').key, nextAt('2026-12-29T10:30Z').prevKey], ['asr', 'dhuhr']);
+  const night = nextAt('2026-12-29T19:00Z');
+  assert.deepEqual([night.key, night.tomorrow, night.prevKey], ['fajr', true, 'isha']);
+  const early = nextAt('2026-12-29T22:00Z');
+  assert.deepEqual([early.key, early.tomorrow, early.prevKey], ['fajr', false, 'isha']);
+});
+
+test('الجدولة تتجاهل المواعيد الماضية', () => {
+  const settings = settingsFor('ankara');
+  const now = Date.parse('2026-12-29T15:00Z');
+  const entries = Core.notificationSchedule(settings, PrayerCore.buildDayPayload(settings, { now }), { now });
+  assert.deepEqual(entries.map((entry) => `${entry.prayerKey}:${entry.kind}`), ['isha:pre', 'isha:adhan']);
+});
