@@ -11,7 +11,14 @@
     "dist": "electron-builder --win nsis",
     "dist:portable": "electron-builder --win portable",
     "release": "electron-builder --win nsis --publish always",
-    "ship": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\ship.ps1"
+    "ship": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\ship.ps1",
+    "mobile:dev": "npm --prefix mobile run dev",
+    "mobile:build": "npm --prefix mobile run build",
+    "mobile:sync": "npm --prefix mobile run cap:sync",
+    "mobile:add:android": "npm --prefix mobile run android:add",
+    "mobile:add:ios": "npm --prefix mobile run ios:add",
+    "mobile:open:android": "npm --prefix mobile run open:android",
+    "mobile:open:ios": "npm --prefix mobile run open:ios"
   },
   "dependencies": {
     "adhan": "^4.4.6",

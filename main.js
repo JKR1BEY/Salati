@@ -25,6 +25,16 @@ const {
   HighLatitudeRule
 } = require('adhan');
 const tzlookup = require('tz-lookup');
+// النواة المشتركة مصدر واحد للمواقيت والمحتوى؛ سطح المكتب يمرّر اعتمادياته صراحةً.
+const Core = require('./src/core/salati-core.js');
+const PrayerCore = Core.withAdhan({
+  Coordinates,
+  PrayerTimes,
+  CalculationMethod,
+  Madhab,
+  HighLatitudeRule,
+  tzlookup
+});
 
 const ICON_PATH = path.join(__dirname, 'assets', 'icon.png');
 const TRAY_PATH = path.join(__dirname, 'assets', 'tray.png');
@@ -42,17 +52,19 @@ const WINDOW_CHROME = {
 };
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-const PRAYER_KEYS = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
-const SOUND_FILES = {
-  makkah: 'makkah.mp3',
-  madinah: 'madinah.mp3',
-  abdulbasit: 'abdulbasit.mp3'
-};
-const VALID_SOUNDS = [...Object.keys(SOUND_FILES), 'custom', 'none'];
-const PRE_ADHAN_OPTIONS = [0, 5, 10, 15, 20];
-// إزاحة بدء شاشة التركيز بالنسبة للأذان: موجب = قبل، صفر = معه، سالب = بعده.
-const FOCUS_LEAD_OPTIONS = [30, 25, 20, 15, 10, 5, 0, -5, -10, -15, -20, -25, -30];
-const FOCUS_DURATION_OPTIONS = [5, 10, 15, 30];
+const {
+  PRAYER_KEYS,
+  NEXT_KEYS,
+  PRAYER_NAMES,
+  METHOD_LABELS,
+  COUNTRY_METHOD,
+  DEFAULT_SETTINGS,
+  SOUND_FILES,
+  VALID_SOUNDS,
+  PRE_ADHAN_OPTIONS,
+  FOCUS_LEAD_OPTIONS,
+  FOCUS_DURATION_OPTIONS
+} = Core;
 
 function soundAssetPath(sound) {
   const file = SOUND_FILES[sound];
@@ -63,101 +75,6 @@ function soundAssetUrl(sound) {
   const filePath = soundAssetPath(sound);
   return filePath && fs.existsSync(filePath) ? pathToFileURL(filePath).href : null;
 }
-const PRAYER_NAMES = {
-  fajr: 'الفجر',
-  sunrise: 'الشروق',
-  dhuhr: 'الظهر',
-  asr: 'العصر',
-  maghrib: 'المغرب',
-  isha: 'العشاء'
-};
-const NEXT_KEYS = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
-
-const METHOD_LABELS = {
-  auto: 'تلقائي حسب البلد',
-  Turkey: 'تركيا — ديانت',
-  MuslimWorldLeague: 'رابطة العالم الإسلامي',
-  Egyptian: 'الهيئة المصرية العامة للمساحة',
-  Karachi: 'جامعة العلوم الإسلامية — كراتشي',
-  UmmAlQura: 'أم القرى — مكة المكرمة',
-  Dubai: 'دبي',
-  Kuwait: 'الكويت',
-  Qatar: 'قطر',
-  Singapore: 'سنغافورة',
-  Tehran: 'طهران',
-  NorthAmerica: 'أمريكا الشمالية (ISNA)',
-  MoonsightingCommittee: 'لجنة رؤية القمر',
-  Other: 'حسب زاوية مخصّصة'
-};
-
-const COUNTRY_METHOD = {
-  TR: 'Turkey',
-  SA: 'UmmAlQura',
-  AE: 'Dubai',
-  KW: 'Kuwait',
-  QA: 'Qatar',
-  EG: 'Egyptian',
-  PS: 'Egyptian',
-  JO: 'Egyptian',
-  SY: 'Egyptian',
-  LB: 'Egyptian',
-  IQ: 'Egyptian',
-  YE: 'UmmAlQura',
-  SD: 'Egyptian',
-  LY: 'Egyptian',
-  TN: 'Egyptian',
-  DZ: 'Egyptian',
-  MA: 'Egyptian',
-  MR: 'Egyptian',
-  SO: 'Egyptian',
-  DJ: 'Egyptian',
-  PK: 'Karachi',
-  IN: 'Karachi',
-  BD: 'Karachi',
-  AF: 'Karachi',
-  LK: 'Karachi',
-  US: 'NorthAmerica',
-  CA: 'NorthAmerica',
-  GB: 'MoonsightingCommittee',
-  SG: 'Singapore',
-  IR: 'Tehran'
-};
-
-const DEFAULT_SETTINGS = {
-  location: {
-    name: 'أنقرة',
-    country: 'تركيا',
-    countryCode: 'TR',
-    lat: 39.9199,
-    lng: 32.8543,
-    timezone: 'Europe/Istanbul',
-    source: 'default'
-  },
-  method: 'auto',
-  madhab: 'shafi',
-  highLatitude: 'middle',
-  notifications: true,
-  preAdhanMinutes: 5,
-  focusEnabled: false,
-  focusLeadMinutes: 5,
-  focusDurationMinutes: 5,
-  focusDismissOnAdhan: true,
-  focusCloseNotice: false,
-  sound: 'makkah',
-  customSoundPath: null,
-  volume: 0.85,
-  theme: 'dark',
-  timeFormat: '12',
-  timeFormatDefaultMigrated: false,
-  hijriOffset: 0,
-  closeToTray: true,
-  autoLaunch: false,
-  taskbarWidgetEnabled: true,
-  popupPosition: 100,
-  taskbarPosition: 100,
-  trayHintShown: false,
-  autoUpdateCheck: true
-};
 
 let settings = null;
 let settingsPath = null;
@@ -214,49 +131,13 @@ let schedulerTimer = null;
 let lastTraySignature = '';
 let searchCache = new Map();
 
-function deepMerge(base, patch) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
-  const out = Array.isArray(base) ? base.slice() : { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && base && typeof base[key] === 'object') {
-      out[key] = deepMerge(base[key], value);
-    } else if (value !== undefined) {
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function normalizePreAdhanMinutes(value) {
-  const minutes = Number(value);
-  return PRE_ADHAN_OPTIONS.includes(minutes) ? minutes : DEFAULT_SETTINGS.preAdhanMinutes;
-}
-
-function normalizeFocusLeadMinutes(value) {
-  const minutes = Number(value);
-  return FOCUS_LEAD_OPTIONS.includes(minutes) ? minutes : DEFAULT_SETTINGS.focusLeadMinutes;
-}
-
-function normalizeFocusDurationMinutes(value) {
-  const minutes = Number(value);
-  return FOCUS_DURATION_OPTIONS.includes(minutes) ? minutes : DEFAULT_SETTINGS.focusDurationMinutes;
-}
-
-function normalizePopupPosition(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return DEFAULT_SETTINGS.popupPosition;
-  return clamp(Math.round(number), 0, 100);
-}
-
-function normalizeTaskbarPosition(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return DEFAULT_SETTINGS.taskbarPosition;
-  return clamp(Math.round(number), 0, 100);
-}
+const deepMerge = Core.deepMerge;
+const clamp = Core.clamp;
+const normalizePreAdhanMinutes = Core.normalizePreAdhanMinutes;
+const normalizeFocusLeadMinutes = Core.normalizeFocusLeadMinutes;
+const normalizeFocusDurationMinutes = Core.normalizeFocusDurationMinutes;
+const normalizePopupPosition = Core.normalizePopupPosition;
+const normalizeTaskbarPosition = Core.normalizeTaskbarPosition;
 
 function compareVersions(a, b) {
   const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
@@ -616,81 +497,34 @@ async function checkGitHubReleasesFallback() {
 }
 
 function resolveMethodId() {
-  if (settings.method && settings.method !== 'auto' && CalculationMethod[settings.method]) {
-    return settings.method;
-  }
-  const cc = (settings.location.countryCode || '').toUpperCase();
-  return COUNTRY_METHOD[cc] || 'MuslimWorldLeague';
+  return PrayerCore.resolveMethodId(settings);
 }
 
 function buildParams() {
-  const methodId = resolveMethodId();
-  const params = CalculationMethod[methodId]();
-  params.madhab = settings.madhab === 'hanafi' ? Madhab.Hanafi : Madhab.Shafi;
-  params.highLatitudeRule =
-    settings.highLatitude === 'seventh'
-      ? HighLatitudeRule.SeventhOfTheNight
-      : settings.highLatitude === 'twilight'
-        ? HighLatitudeRule.TwilightAngle
-        : HighLatitudeRule.MiddleOfTheNight;
-  return params;
+  return PrayerCore.buildParams(settings);
 }
 
 function tzDateParts(date, timeZone) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(date);
-    const get = (type) => Number(parts.find((p) => p.type === type)?.value);
-    return { year: get('year'), month: get('month'), day: get('day') };
-  } catch {
-    return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
-  }
+  return Core.tzDateParts(date, timeZone);
 }
 
 function anchorForDate(timeZone, addDays = 0) {
-  const { year, month, day } = tzDateParts(new Date(), timeZone);
-  return new Date(year, month - 1, day + addDays, 12, 0, 0, 0);
+  return Core.anchorForDate(timeZone, addDays);
 }
 
 function monthAnchor(year, month, day) {
-  return new Date(year, month - 1, day, 12, 0, 0, 0);
+  return Core.monthAnchor(year, month, day);
 }
 
 function calculateForAnchor(anchor) {
-  const coords = new Coordinates(settings.location.lat, settings.location.lng);
-  const params = buildParams();
-  const times = new PrayerTimes(coords, anchor, params);
-  const out = {};
-  for (const key of PRAYER_KEYS) {
-    const value = times[key];
-    if (value instanceof Date && !Number.isNaN(value.getTime())) {
-      out[key] = value.toISOString();
-    } else {
-      out[key] = null;
-    }
-  }
-  return out;
+  return PrayerCore.calculateForAnchor(settings, anchor);
 }
 
 function formatTime(iso, timeZone = settings.location.timezone, hour12 = String(settings.timeFormat ?? '12') !== '24') {
-  if (!iso) return '—';
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      hour: hour12 ? 'numeric' : '2-digit',
-      minute: '2-digit',
-      ...(hour12 ? { hour12: true } : { hourCycle: 'h23' })
-    }).formatToParts(new Date(iso));
-    const hour = parts.find((part) => part.type === 'hour')?.value || '--';
-    const minute = parts.find((part) => part.type === 'minute')?.value || '--';
-    return `${hour}:${minute}`;
-  } catch {
-    return '—';
-  }
+  return Core.formatTime(iso, {
+    location: { timezone: timeZone },
+    timeFormat: hour12 ? '12' : '24'
+  });
 }
 
 function formatShortTime(iso) {
@@ -698,16 +532,7 @@ function formatShortTime(iso) {
 }
 
 function formatCountdown(iso) {
-  if (!iso) return '';
-  const ms = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(ms)) return '';
-  const minutes = Math.max(0, Math.round(ms / 60000));
-  if (minutes <= 0) return 'الآن';
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours > 0 && rest > 0) return `${hours}س ${rest}د`;
-  if (hours > 0) return `${hours}س`;
-  return `${rest}د`;
+  return Core.formatAdhanCountdown(iso);
 }
 
 function trayCityLabel() {
@@ -733,66 +558,7 @@ function trayPrayerSummary(payload) {
 }
 
 function buildDayPayload() {
-  const tz = settings.location.timezone;
-  const todayAnchor = anchorForDate(tz, 0);
-  const times = calculateForAnchor(todayAnchor);
-  const now = Date.now();
-
-  let nextKey = null;
-  let prevKey = null;
-  let nextIso = null;
-  let prevIso = null;
-  let nextIsTomorrow = false;
-
-  for (const key of NEXT_KEYS) {
-    const ms = times[key] ? Date.parse(times[key]) : NaN;
-    if (Number.isNaN(ms)) continue;
-    if (ms > now && !nextKey) {
-      nextKey = key;
-      nextIso = times[key];
-    }
-    if (ms <= now) {
-      prevKey = key;
-      prevIso = times[key];
-    }
-  }
-
-  if (!nextKey) {
-    const tomorrow = calculateForAnchor(anchorForDate(tz, 1));
-    nextKey = 'fajr';
-    nextIso = tomorrow.fajr;
-    prevKey = 'isha';
-    prevIso = times.isha;
-    nextIsTomorrow = true;
-  } else if (!prevIso) {
-    const yesterday = calculateForAnchor(anchorForDate(tz, -1));
-    prevKey = 'isha';
-    prevIso = yesterday.isha;
-    nextIsTomorrow = false;
-  }
-
-  const parts = tzDateParts(new Date(), tz);
-  const dateKey = `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
-
-  return {
-    now,
-    dateKey,
-    timezone: tz,
-    location: { ...settings.location },
-    methodId: resolveMethodId(),
-    methodLabel: METHOD_LABELS[resolveMethodId()] || METHOD_LABELS.MuslimWorldLeague,
-    madhab: settings.madhab,
-    times,
-    next: {
-      key: nextKey,
-      name: PRAYER_NAMES[nextKey],
-      timeISO: nextIso,
-      prevKey,
-      prevName: PRAYER_NAMES[prevKey],
-      prevTimeISO: prevIso,
-      tomorrow: nextIsTomorrow
-    }
-  };
+  return PrayerCore.buildDayPayload(settings);
 }
 
 function notificationTimeText(iso) {
@@ -1892,24 +1658,8 @@ function sanitizePatch(patch) {
   if (clean.taskbarPosition !== undefined) clean.taskbarPosition = normalizeTaskbarPosition(clean.taskbarPosition);
 
   if (patch.location && typeof patch.location === 'object') {
-    const loc = patch.location;
-    const lat = Number(loc.lat);
-    const lng = Number(loc.lng);
-    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-      let timezone = typeof loc.timezone === 'string' ? loc.timezone : null;
-      if (!timezone || !isValidTimeZone(timezone)) {
-        try { timezone = tzlookup(lat, lng); } catch { timezone = 'UTC'; }
-      }
-      clean.location = {
-        name: String(loc.name || 'موقعي').slice(0, 120),
-        country: String(loc.country || '').slice(0, 120),
-        countryCode: String(loc.countryCode || '').toUpperCase().slice(0, 2),
-        lat,
-        lng,
-        timezone,
-        source: ['ip', 'manual', 'search', 'default'].includes(loc.source) ? loc.source : 'manual'
-      };
-    }
+    const location = Core.sanitizeLocation(patch.location, { tzlookup });
+    if (location) clean.location = location;
   }
   return clean;
 }
@@ -2083,21 +1833,7 @@ async function searchCities(query) {
 }
 
 function monthData(year, month) {
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const days = [];
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    const anchor = monthAnchor(year, month, day);
-    days.push({ day, times: calculateForAnchor(anchor) });
-  }
-  return {
-    year,
-    month,
-    timezone: settings.location.timezone,
-    methodId: resolveMethodId(),
-    methodLabel: METHOD_LABELS[resolveMethodId()],
-    location: { ...settings.location },
-    days
-  };
+  return PrayerCore.monthData(settings, year, month);
 }
 
 function registerIpc() {

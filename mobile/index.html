@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07130f">
+  <title>صلاتي — مواقيت الصلاة</title>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.7 12 3.5l8.5 7.2"/><path d="M5.5 9.4V20a.8.8 0 0 0 .8.8h11.4a.8.8 0 0 0 .8-.8V9.4"/><path d="M9.4 20.8v-5.6h5.2v5.6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.2" y="5.2" width="17.6" height="15.6" rx="2.4"/><path d="M8 3.2v4M16 3.2v4M3.2 10.4h17.6"/><path d="M7.5 14h2M11 14h2M14.5 14h2M7.5 17.4h2M11 17.4h2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.2h7.2M16.2 7.2H20M4 16.8h3.8M12.8 16.8H20"/><circle cx="13.8" cy="7.2" r="2.4"/><circle cx="10.4" cy="16.8" r="2.4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21.2s7-6.2 7-11.2a7 7 0 1 0-14 0c0 5 7 11.2 7 11.2Z"/><circle cx="12" cy="9.8" r="2.6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18.1 8.4a6.1 6.1 0 0 0-12.2 0c0 6.9-2.7 7.2-2.7 9.1h17.6c0-1.9-2.7-2.2-2.7-9.1Z"/><path d="M10.2 21a2.1 2.1 0 0 0 3.6 0"/></symbol>
+    <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M18.1 8.4a6.1 6.1 0 0 0-9.5-5M6.4 6.2a6 6 0 0 0-.5 2.2c0 6.9-2.7 7.2-2.7 9.1h13.2"/><path d="M10.2 21a2.1 2.1 0 0 0 3.6 0M3 3l18 18"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.6 14.6A8.2 8.2 0 0 1 9.4 4.4a8.6 8.6 0 1 0 10.2 10.2Z"/><path d="M17.2 4.2 18 6.2l2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 2.8c.8 4.6 3.6 7.4 8.2 8.2-4.6.8-7.4 3.6-8.2 8.2-.8-4.6-3.6-7.4-8.2-8.2 4.6-.8 7.4-3.6 8.2-8.2Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M15 5.5 8.5 12 15 18.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.6 4.6 4.6L19.8 6.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M5.5 5.5 18.5 18.5M18.5 5.5 5.5 18.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20.2 12a8.2 8.2 0 1 1-2.4-5.8"/><path d="M20.4 4.2v5h-5"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h4l4.7-3.8v12.6L8 14.5H4Z"/><path d="M16 9.2a4.2 4.2 0 0 1 0 5.6M18.4 6.6a8 8 0 0 1 0 10.8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="7.2"/><path d="m16.2 16.2 4.4 4.4"/></symbol>
+    <symbol id="i-mosque" viewBox="0 0 24 24"><path d="M3 21h18M5 21V11.5h14V21"/><path d="M9 21v-4.2a3 3 0 0 1 6 0V21"/><path d="M5 11.5c2.2-1.8 5.5-2.9 7-5.5 1.5 2.6 4.8 3.7 7 5.5"/><path d="M12 6V4.6"/></symbol>
+    <symbol id="i-fajr" viewBox="0 0 24 24"><path d="M18.9 14.6A7 7 0 0 1 9.4 5.1a7.2 7.2 0 1 0 9.5 9.5Z"/><path d="M4 21h16"/></symbol>
+    <symbol id="i-dhuhr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.4"/><path d="M12 2.2v2.3M12 19.5v2.3M2.2 12h2.3M19.5 12h2.3"/></symbol>
+    <symbol id="i-asr" viewBox="0 0 24 24"><circle cx="9.4" cy="10.3" r="3.9"/><path d="M3.2 17.3h8.2"/><path d="M13.4 17.8c1.7-2.6 5.6-2.2 6.6.5.8 2.3-1 4.2-3.2 4.2h-3.6"/></symbol>
+    <symbol id="i-maghrib" viewBox="0 0 24 24"><path d="M4 19.4h16M6.5 15.4a5.5 5.5 0 0 1 11 0"/><path d="M12 2.8v3.6M3.4 22h17.2"/></symbol>
+    <symbol id="i-isha" viewBox="0 0 24 24"><path d="M19.3 14.9A8 8 0 0 1 9.1 4.7a8.4 8.4 0 1 0 10.2 10.2Z"/><path d="M6.4 17.6 6.9 18.8l1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5Z" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+
+  <div class="splash" id="splash">
+    <div class="splash-mark"><img class="logo-img" alt=""></div>
+    <div class="splash-name">صلاتي</div>
+    <div class="splash-line"><span></span></div>
+  </div>
+
+  <div class="app-shell">
+    <header class="mobile-header">
+      <div class="mobile-brand">
+        <img class="logo-img" alt="">
+        <div><strong>صلاتي</strong><span>مواقيت الصلاة</span></div>
+      </div>
+      <div class="top-actions">
+        <div class="theme-menu-wrap">
+          <button class="icon-btn" id="themeToggle" type="button" title="اختيار المظهر"
+                  aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+            <svg class="icon" id="themeIcon"><use href="#i-moon"/></svg>
+            <span class="sr-only" id="themeLabel">الوضع الداكن</span>
+          </button>
+          <div class="theme-menu" id="themeMenu" role="menu" aria-label="اختيار المظهر" hidden></div>
+        </div>
+        <button class="icon-btn" id="muteBtn" type="button" title="تفعيل/كتم التنبيهات">
+          <svg class="icon" id="muteIcon"><use href="#i-bell"/></svg>
+        </button>
+        <button class="icon-btn" id="refreshBtn" type="button" title="تحديث العرض والمواقيت">
+          <svg class="icon"><use href="#i-refresh"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="mobile-meta">
+      <button class="location-pill" id="locationPill" type="button" title="تغيير المدينة">
+        <svg class="icon"><use href="#i-pin"/></svg>
+        <span class="loc-text"><b id="topCity">—</b><small id="topCountry">—</small></span>
+        <span class="loc-arrow" aria-hidden="true">‹</span>
+      </button>
+      <div class="top-date" aria-live="polite">
+        <span class="top-hijri" id="topHijri">—</span>
+        <span class="top-greg" id="topGreg">—</span>
+      </div>
+    </div>
+
+    <div class="main">
+      <div class="views" id="views">
+        <section class="view active" id="view-home">
+          <div class="hero">
+            <div class="hero-ornament" aria-hidden="true"><svg viewBox="0 0 300 300"><use href="#i-mosque"/></svg></div>
+            <div class="hero-copy">
+              <div class="eyebrow"><span class="live-dot"></span><span>الصلاة القادمة</span></div>
+              <div class="hero-main"><h1 id="nextName">—</h1><div class="hero-clock"><span id="nextTime">—</span></div></div>
+              <p class="hero-remaining">يتبقّى <b id="remainingText">—</b></p>
+              <div class="hero-meta">
+                <span><svg class="icon"><use href="#i-pin"/></svg><span id="heroCity">—</span></span>
+                <em></em><span id="heroHijri">—</span>
+              </div>
+            </div>
+            <div class="ring">
+              <svg class="ring-svg" viewBox="0 0 240 240" aria-hidden="true">
+                <defs>
+                  <linearGradient id="ringGradient" x1="40" y1="30" x2="200" y2="210" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" style="stop-color: var(--ring-grad-1)"/>
+                    <stop offset="0.55" style="stop-color: var(--ring-grad-2)"/>
+                    <stop offset="1" style="stop-color: var(--ring-grad-3)"/>
+                  </linearGradient>
+                </defs>
+                <circle class="ring-track" cx="120" cy="120" r="104"></circle>
+                <circle class="ring-arc" id="ringArc" cx="120" cy="120" r="104"></circle>
+              </svg>
+              <div class="ring-center">
+                <span class="ring-label">متبقٍ حتى</span>
+                <strong class="ring-time" id="countdown">--:--:--</strong>
+                <span class="ring-prayer" id="ringPrayer">—</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="prayer-grid" id="prayerGrid" aria-label="مواقيت الصلوات"></div>
+
+          <section class="spiritual-panel" id="spiritualPanel" aria-live="polite">
+            <div class="spiritual-head">
+              <span class="spiritual-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span>
+              <div class="spiritual-heading"><h2>نورُ الصلاة</h2><p id="spiritualPeriod">—</p></div>
+            </div>
+            <div class="spiritual-grid">
+              <article class="spiritual-card verse-card">
+                <div class="spiritual-label">آية من كتاب الله</div>
+                <p class="spiritual-text" id="verseText">—</p>
+                <div class="spiritual-footer">
+                  <div class="spiritual-ref" id="verseRef">—</div>
+                  <button class="spiritual-next" id="verseNext" type="button" aria-label="الآية التالية">
+                    <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+                  </button>
+                </div>
+              </article>
+              <article class="spiritual-card hadith-card">
+                <div class="spiritual-label">من حديث النبي ﷺ</div>
+                <p class="spiritual-text" id="hadithText">—</p>
+                <div class="spiritual-footer">
+                  <div class="spiritual-ref" id="hadithRef">—</div>
+                  <button class="spiritual-next" id="hadithNext" type="button" aria-label="الحديث التالي">
+                    <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+        </section>
+
+        <section class="view" id="view-month">
+          <div class="view-head">
+            <div><h2>مواقيت الشهر</h2><p id="monthSub">جدول كامل لمواقيت الصلاة</p></div>
+            <div class="month-actions" role="group" aria-label="التنقل بين الأشهر">
+              <button class="month-nav-btn" id="prevMonth" type="button" aria-label="الشهر السابق">
+                <svg class="icon" aria-hidden="true"><path d="m9 5.5 6.5 6.5L9 18.5"/></svg>
+              </button>
+              <button class="month-today-btn" id="todayMonth" type="button">اليوم</button>
+              <button class="month-nav-btn" id="nextMonth" type="button" aria-label="الشهر التالي">
+                <svg class="icon" aria-hidden="true"><path d="M15 5.5 8.5 12 15 18.5"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="table-card">
+            <div class="table-head"><b id="monthLabel">—</b><span id="monthMethod">—</span></div>
+            <div class="table-scroll">
+              <table id="monthTable">
+                <thead><tr><th>اليوم</th><th>هجري</th><th>الفجر</th><th>الشروق</th><th>الظهر</th><th>العصر</th><th>المغرب</th><th>العشاء</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-settings">
+          <div class="view-head">
+            <div><h2>الإعدادات</h2><p>كل التغييرات تُحفظ تلقائيًا</p></div>
+            <button class="danger-btn" id="resetBtn" type="button">استعادة الافتراضي</button>
+          </div>
+
+          <div class="settings-grid">
+            <div class="panel settings-card wide location-card" id="locationCard" aria-expanded="true">
+              <div class="card-title">
+                <div class="title-icon"><svg class="icon"><use href="#i-pin"/></svg></div>
+                <div><h3>الموقع</h3><p>حدد مدينتك لحساب المواقيت بدقة</p></div>
+              </div>
+              <div class="location-card-body" id="locationCardBody">
+                <div class="current-location">
+                  <div class="current-pin"><svg class="icon"><use href="#i-pin"/></svg></div>
+                  <div class="current-text"><b id="setCity">—</b><span id="setCountry">—</span><small id="setCoords">—</small></div>
+                  <button class="soft-btn" id="detectBtn" type="button">
+                    <svg class="icon"><use href="#i-refresh"/></svg> تحديد تلقائي
+                  </button>
+                </div>
+                <div class="search-box">
+                  <svg class="icon search-icon"><use href="#i-search"/></svg>
+                  <input id="citySearch" type="text" placeholder="ابحث عن مدينتك…" autocomplete="off" spellcheck="false">
+                  <span class="search-spinner" id="searchSpinner" hidden></span>
+                </div>
+                <div class="search-results" id="cityResults" hidden></div>
+                <p class="field-note">قائمة المدن تعمل دون إنترنت. يُستخدم الإنترنت فقط لتحديد الموقع التقريبي.</p>
+              </div>
+            </div>
+
+            <div class="panel settings-card">
+              <div class="card-title">
+                <div class="title-icon"><svg class="icon"><use href="#i-bell"/></svg></div>
+                <div><h3>الأذان والتنبيهات</h3><p>تنبيهات على شاشة القفل وشريط الإشعارات</p></div>
+              </div>
+              <div class="setting-row"><label>تنبيهات الصلاة</label><label class="switch"><input type="checkbox" id="notifToggle"><span class="switch-track"><span></span></span></label></div>
+              <div class="setting-row">
+                <label for="preAdhanSelect">تنبيه قبل الأذان</label>
+                <select id="preAdhanSelect">
+                  <option value="0">بدون تنبيه مسبق</option>
+                  <option value="5">قبل ٥ دقائق</option>
+                  <option value="10">قبل ١٠ دقائق</option>
+                  <option value="15">قبل ١٥ دقيقة</option>
+                  <option value="20">قبل ٢٠ دقيقة</option>
+                </select>
+              </div>
+              <div class="setting-row column">
+                <label for="soundSelect">صوت الأذان</label>
+                <select id="soundSelect">
+                  <option value="makkah">أذان مكة</option>
+                  <option value="madinah">أذان المدينة</option>
+                  <option value="abdulbasit">أذان عبد الباسط عبد الصمد</option>
+                  <option value="custom">ملف خاص</option>
+                  <option value="none">إشعار فقط</option>
+                </select>
+                <div class="custom-sound" id="customSoundRow" hidden>
+                  <span id="customSoundName">لم يتم اختيار ملف</span>
+                  <button class="link-btn" id="pickSoundBtn" type="button">اختيار ملف…</button>
+                </div>
+              </div>
+              <div class="setting-row column">
+                <div class="row-between"><label for="volumeRange">مستوى الصوت</label><span id="volumeValue">85%</span></div>
+                <input type="range" id="volumeRange" min="0" max="100" step="5" value="85">
+              </div>
+              <div class="setting-actions">
+                <button class="soft-btn" id="previewSound" type="button"><svg class="icon"><use href="#i-volume"/></svg> تجربة الصوت</button>
+                <button class="ghost-btn" id="testNotifBtn2" type="button"><svg class="icon"><use href="#i-bell"/></svg> تجربة التنبيه</button>
+              </div>
+              <p class="field-note">الإشعارات المحلية تصل حتى مع إغلاق التطبيق. الصوت المخصص يُحفظ داخل الجهاز.</p>
+            </div>
+
+            <div class="panel settings-card">
+              <div class="card-title">
+                <div class="title-icon"><svg class="icon"><use href="#i-moon"/></svg></div>
+                <div><h3>شاشة التركيز قبل الأذان</h3><p>تعتيق الشاشة مع عدّاد والآية والحديث</p></div>
+              </div>
+              <div class="setting-row"><label>تفعيل شاشة التركيز</label><label class="switch"><input type="checkbox" id="focusToggle"><span class="switch-track"><span></span></span></label></div>
+              <div id="focusOptions">
+                <div class="setting-row">
+                  <label for="focusLeadSelect">بدء الشاشة بالنسبة للأذان</label>
+                  <select id="focusLeadSelect">
+                    <option value="30">قبل الأذان بـ ٣٠ دقيقة</option>
+                    <option value="25">قبل الأذان بـ ٢٥ دقيقة</option>
+                    <option value="20">قبل الأذان بـ ٢٠ دقيقة</option>
+                    <option value="15">قبل الأذان بـ ١٥ دقيقة</option>
+                    <option value="10">قبل الأذان بـ ١٠ دقائق</option>
+                    <option value="5">قبل الأذان بـ ٥ دقائق</option>
+                    <option value="0">مع الأذان</option>
+                    <option value="-5">بعد الأذان بـ ٥ دقائق</option>
+                    <option value="-10">بعد الأذان بـ ١٠ دقائق</option>
+                    <option value="-15">بعد الأذان بـ ١٥ دقيقة</option>
+                    <option value="-20">بعد الأذان بـ ٢٠ دقيقة</option>
+                    <option value="-25">بعد الأذان بـ ٢٥ دقيقة</option>
+                    <option value="-30">بعد الأذان بـ ٣٠ دقيقة</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <label for="focusDurationSelect">مدة بقاء الشاشة</label>
+                  <select id="focusDurationSelect">
+                    <option value="5">٥ دقائق</option>
+                    <option value="10">١٠ دقائق</option>
+                    <option value="15">١٥ دقيقة</option>
+                    <option value="30">٣٠ دقيقة</option>
+                  </select>
+                </div>
+                <div class="setting-row"><label>الإخفاء التلقائي عند الأذان</label><label class="switch"><input type="checkbox" id="focusDismissToggle"><span class="switch-track"><span></span></span></label></div>
+                <div class="setting-row"><label>تنبيه قبل الإغلاق بـ ٣٠ ثانية</label><label class="switch"><input type="checkbox" id="focusCloseNoticeToggle"><span class="switch-track"><span></span></span></label></div>
+              </div>
+              <div class="setting-actions"><button class="soft-btn" id="focusPreviewBtn" type="button"><svg class="icon"><use href="#i-sparkle"/></svg> معاينة الشاشة</button></div>
+              <p class="field-note">تظهر شاشة تعتيق كاملة داخل التطبيق، ويمكن إيقافها بلمسة واحدة. تنبيه الإغلاق يصلك قبل ٣٠ ثانية.</p>
+            </div>
+
+            <div class="panel settings-card">
+              <div class="card-title">
+                <div class="title-icon"><svg class="icon"><use href="#i-settings"/></svg></div>
+                <div><h3>التطبيق</h3><p>المظهر والسلوك العام</p></div>
+              </div>
+              <div class="setting-row">
+                <label for="themeSelect">المظهر</label>
+                <select id="themeSelect">
+                  <option value="dark">داكن (أخضر)</option>
+                  <option value="gold">ذهبي</option>
+                  <option value="light">فاتح</option>
+                  <option value="auto">تلقائي حسب النظام</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="timeFormat">صيغة الوقت</label>
+                <select id="timeFormat"><option value="12">١٢ ساعة</option><option value="24">٢٤ ساعة</option></select>
+              </div>
+              <div class="desktop-only" aria-hidden="true">
+                <input type="checkbox" id="trayToggle">
+                <input type="checkbox" id="taskbarToggle">
+                <input type="range" id="taskbarPositionSlider" min="0" max="100" value="100">
+                <span id="taskbarPositionValue"></span>
+                <button type="button" id="taskbarPositionResetBtn"></button>
+                <input type="checkbox" id="autoStartToggle">
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <nav class="sidebar mobile-nav" aria-label="التنقل الرئيسي">
+      <div class="nav">
+        <button class="nav-item active" data-view="home" type="button"><svg class="icon"><use href="#i-home"/></svg><span>الرئيسية</span></button>
+        <button class="nav-item" data-view="month" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span>المواقيت</span></button>
+        <button class="nav-item" data-view="settings" type="button"><svg class="icon"><use href="#i-settings"/></svg><span>الإعدادات</span></button>
+      </div>
+    </nav>
+  </div>
+
+  <div class="adhan-banner" id="adhanBanner" role="status" hidden>
+    <div class="adhan-icon"><svg class="icon"><use href="#i-bell"/></svg></div>
+    <div class="adhan-copy"><b id="adhanTitle">—</b><span id="adhanSub">—</span></div>
+    <button class="adhan-stop" id="stopAdhan" type="button"><svg class="icon"><use href="#i-x"/></svg></button>
+  </div>
+
+  <div class="focus-overlay" id="focusOverlay" role="dialog" aria-modal="true" aria-label="شاشة التركيز قبل الأذان" hidden>
+    <div class="focus-panel">
+      <div class="focus-top">
+        <div class="focus-card"><span class="focus-card-label">الصلاة الحالية</span><b id="focusPrayer">—</b></div>
+        <div class="focus-card"><span class="focus-card-label">الوقت الحالي</span><b id="focusClock">—</b></div>
+      </div>
+      <div class="focus-center">
+        <span class="focus-center-label">الوقت المتبقي</span>
+        <div class="focus-countdown" id="focusCountdown">--:--:--</div>
+        <span class="focus-sub" id="focusSub">—</span>
+      </div>
+      <div class="focus-bottom">
+        <div class="focus-card focus-text-card"><span class="focus-card-label">آية من كتاب الله</span><p id="focusVerse">—</p><small id="focusVerseRef">—</small></div>
+        <div class="focus-card focus-text-card"><span class="focus-card-label">من حديث النبي ﷺ</span><p id="focusHadith">—</p><small id="focusHadithRef">—</small></div>
+      </div>
+      <div class="focus-action"><button class="focus-action-btn" id="focusClose" type="button" aria-label="إغلاق شاشة التركيز"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <svg class="icon"><use href="#i-check"/></svg><span id="toastText"></span>
+  </div>
+</body>
+</html>

@@ -15,3 +15,5 @@ gh-token.txt
 *-token.txt
 release-id-*.txt
 publish-*.ps1
+
+mobile/dist/

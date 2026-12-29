@@ -26,6 +26,18 @@
 - **حساب المواقيت يعمل دون إنترنت** بعد حفظ المدينة.
 - **تحديثات داخل التطبيق** من إصدارات GitHub: تحقق تلقائي عند بدء التشغيل (قابل للإيقاف)، أو تحقق يدوي، مع تنزيل وتثبيت مباشر على Windows.
 
+## نسخة الهاتف (Android / iOS)
+
+توجد نسخة محمولة في مجلد `mobile/` مبنية بـ Capacitor + Vite، وتستخدم نفس نواة الحساب والآيات والأحاديث والإعدادات دون تكرار. راجع [`mobile/README.md`](mobile/README.md) للأوامر وخطوات الاختبار:
+
+```powershell
+npm.cmd run mobile:dev      # معاينة في المتصفح
+npm.cmd run mobile:sync     # بناء الويب ومزامنة المشروع الأصلي
+npm.cmd run mobile:open:android
+```
+
+مشروع iOS مضمّن في `mobile/ios` ويُبنى على Mac باستخدام `npm run mobile:sync` ثم `npm run mobile:open:ios`.
+
 ## التشغيل أثناء التطوير
 
 ```powershell
