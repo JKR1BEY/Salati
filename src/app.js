@@ -55,7 +55,7 @@
     locationExpanded: false,
     toastTimer: null,
     bannerTimer: null,
-    focus: { active: false, endsAt: 0, adhanAt: 0, dismissOnAdhan: true },
+    focus: { active: false, closeAt: 0 },
     focusReturnFocus: null,
     chime: null,
     audio: null,
@@ -101,6 +101,8 @@
   }
 
   function fileUrl(filePath) {
+    // جسر الهاتف يعيد رابطاً جاهزاً للتشغيل لا مسار ملف.
+    if (/^(https?|capacitor|blob|file):/i.test(filePath)) return String(filePath);
     const normalized = String(filePath).replace(/\\/g, '/');
     if (/^[a-zA-Z]:\//.test(normalized)) {
       return `file:///${normalized
@@ -805,7 +807,7 @@
         .filter(Boolean)
         .join(' • ');
       if (sameCoords(current, city)) {
-        const check = document.createElement('svg');
+        const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         check.setAttribute('class', 'icon result-check');
         check.innerHTML = '<use href="#i-check"/>';
         button.appendChild(check);
@@ -1022,9 +1024,16 @@
     state.chime = { ctx, master, nodes };
   }
 
+  // النغمة البديلة بلا حدث انتهاء، فيُخفى الشريط بعدها بمؤقّت.
+  function playFallbackChime(volume) {
+    playChime(volume, false);
+    clearTimeout(state.bannerTimer);
+    state.bannerTimer = setTimeout(hideAdhanBanner, 11_000);
+  }
+
   function playCustom(url, volume, { showBanner = true, title = '', subtitle = '' } = {}) {
     if (!url) {
-      playChime(volume, false);
+      playFallbackChime(volume);
       return;
     }
     stopAudio();
@@ -1033,16 +1042,19 @@
       audio.volume = clamp(volume, 0, 1);
       state.audio = audio;
       audio.addEventListener('ended', () => {
+        if (state.audio !== audio) return;
         state.audio = null;
         hideAdhanBanner();
       });
       audio.play().catch(() => {
+        // أُوقف أو استُبدل قبل أن يبدأ: ليس فشلاً، فلا نغمة بديلة.
+        if (state.audio !== audio) return;
         state.audio = null;
-        playChime(volume, false);
+        playFallbackChime(volume);
       });
       if (showBanner) showAdhanBanner(title || 'حان وقت الصلاة', subtitle, true, 0);
     } catch {
-      playChime(volume, false);
+      playFallbackChime(volume);
     }
   }
 
@@ -1053,7 +1065,7 @@
       showToast('خيار «إشعار فقط» لا يشغّل صوتًا. اختر أذانًا أو «ملف خاص» لمعاينة الصوت.');
       return;
     }
-    showAdhanBanner('معاينة صوت الأذان', soundLabel(sound), true, 10_000);
+    showAdhanBanner('معاينة صوت الأذان', soundLabel(sound), true, 0);
     const url = sound === 'custom'
       ? customSoundPath
         ? fileUrl(customSoundPath)
@@ -1145,10 +1157,7 @@
   function updateFocusCountdown() {
     if (!state.focus.active) return;
     const now = Date.now();
-    let remaining = state.focus.endsAt - now;
-    if (state.focus.dismissOnAdhan && state.focus.adhanAt > now) {
-      remaining = Math.min(remaining, state.focus.adhanAt - now);
-    }
+    const remaining = state.focus.closeAt - now;
     if (remaining <= 0) {
       hideFocusOverlay();
       return;
@@ -1189,11 +1198,11 @@
     const durationMinutes = normalizeFocusDurationMinutes(
       payload.durationMinutes ?? state.settings?.focusDurationMinutes
     );
+    const now = Date.now();
+    const endsAt = now + durationMinutes * 60_000;
     state.focus = {
       active: true,
-      endsAt: Date.now() + durationMinutes * 60_000,
-      adhanAt: Number.isFinite(adhanMs) ? adhanMs : 0,
-      dismissOnAdhan: payload.dismissOnAdhan !== false
+      closeAt: payload.dismissOnAdhan !== false && adhanMs > now ? Math.min(endsAt, adhanMs) : endsAt
     };
     paintFocusPrayer();
     $('focusSub').textContent = payload.preview

@@ -20,6 +20,11 @@ const EXACT_ALARM_ASKED_KEY = 'salati.exactAlarmAsked.v1';
 const listeners = new Map();
 const FOCUS_NOTICE_BASE = 7_000_000;
 const TEST_NOTIFICATION_ID = 9_999_999;
+const RENEW_NOTIFICATION_ID = 9_999_998;
+// يحتفظ iOS بـ 64 تنبيهاً معلّقاً فقط، وAndroid بـ 500 منبّه لكل تطبيق.
+const SCHEDULE_DAYS = { ios: 14, default: 30 };
+const IOS_PRAYER_LIMIT = 50;
+const IOS_FOCUS_LIMIT = 10;
 
 let settings = null;
 let meta = null;
@@ -28,6 +33,7 @@ let notificationIds = [];
 let focusNoticeIds = [];
 let focusTimers = [];
 let scheduleChain = Promise.resolve();
+let rescheduleQueued = false;
 let activeFocus = null;
 let listenersReady = false;
 
@@ -157,38 +163,50 @@ async function scheduleNotifications() {
 
   const timeZone = settings.location.timezone || 'UTC';
   const isExactNotification = await canUseExactAlarms(true);
-  const notifications = [];
+  const isIos = Capacitor.getPlatform() === 'ios';
+  const pending = [];
   // أي موعد مضى يُسلَّم فوراً من الإضافة، لذا نقارن بالوقت الحقيقي لا ببداية اليوم.
   const now = Date.now();
 
-  for (const day of scheduleDays(timeZone)) {
+  for (const day of scheduleDays(timeZone, isIos ? SCHEDULE_DAYS.ios : SCHEDULE_DAYS.default)) {
     const payload = PrayerCore.buildDayPayload(settings, { now: day });
     const entries = Core.notificationSchedule(settings, payload, { now });
-    for (const entry of entries) {
-      const soundUrl = meta?.soundUrls?.[entry.sound] || null;
-      notifications.push({
-        id: entry.id,
-        title: entry.title,
-        body: entry.body,
-        schedule: { at: new Date(entry.at), allowWhileIdle: true },
-        isExactNotification,
-        sound: 'default',
-        extra: {
-          kind: entry.kind,
-          prayerKey: entry.prayerKey,
-          prayerName: Core.PRAYER_NAMES[entry.prayerKey],
-          timeISO: payload.times[entry.prayerKey],
-          sound: entry.sound,
-          soundUrl,
-          customUrl: entry.sound === 'custom' ? settings.customSoundPath || soundUrl : null,
-          volume: settings.volume,
-          test: false
-        }
-      });
-    }
+    pending.push(...entries.map((entry) => ({ ...entry, timeISO: payload.times[entry.prayerKey] })));
   }
 
-  if (!notifications.length) return;
+  const entries = isIos ? Core.limitNotifications(pending, IOS_PRAYER_LIMIT) : pending;
+  if (!entries.length) return;
+  const notifications = entries.map((entry) => {
+    const soundUrl = meta?.soundUrls?.[entry.sound] || null;
+    return {
+      id: entry.id,
+      title: entry.title,
+      body: entry.body,
+      schedule: { at: new Date(entry.at), allowWhileIdle: true },
+      isExactNotification,
+      sound: 'default',
+      extra: {
+        kind: entry.kind,
+        prayerKey: entry.prayerKey,
+        prayerName: Core.PRAYER_NAMES[entry.prayerKey],
+        timeISO: entry.timeISO,
+        sound: entry.sound,
+        soundUrl,
+        customUrl: entry.sound === 'custom' ? settings.customSoundPath || soundUrl : null,
+        volume: settings.volume,
+        test: false
+      }
+    };
+  });
+  // الجدول محدود المدة ولا يتجدد إلا بفتح التطبيق، فنذكّر المستخدم عند انتهائه.
+  notifications.push({
+    id: RENEW_NOTIFICATION_ID,
+    title: 'افتح صلاتي لتستمر التنبيهات',
+    body: 'انتهت التنبيهات المجدولة. افتح التطبيق مرة واحدة لتجديدها.',
+    schedule: { at: new Date(entries.at(-1).at + 60_000), allowWhileIdle: true },
+    isExactNotification,
+    sound: 'default'
+  });
   try {
     await LocalNotifications.schedule({ notifications });
     notificationIds = notifications.map((item) => item.id);
@@ -231,7 +249,7 @@ async function scheduleFocus() {
           activeFocus = {
             timeISO: iso,
             durationMinutes: schedule.durationMinutes,
-            dismissOnAdhan: schedule.dismissOnAdhan,
+            dismissOnAdhan: schedule.dismissAtAdhan,
             noticeAt: schedule.noticeAt
           };
           emit('focus:show', activeFocus);
@@ -247,7 +265,7 @@ async function scheduleFocus() {
         pushTimer(schedule.noticeAt - now, () => {
           emit('toast', { message: 'سيُغلق شاشة التركيز بعد ٣٠ ثانية.' });
         });
-        if (permissionReady) {
+        if (permissionReady && (Capacitor.getPlatform() !== 'ios' || focusNoticeIds.length < IOS_FOCUS_LIMIT)) {
           const id = FOCUS_NOTICE_BASE + dayIndex * 10 + prayerIndex;
           focusNoticeIds.push(id);
           try {
@@ -271,8 +289,12 @@ async function scheduleFocus() {
 }
 
 function queueReschedule() {
+  // طلب واحد منتظر يكفي: يقرأ أحدث الإعدادات عند تنفيذه.
+  if (rescheduleQueued) return scheduleChain;
+  rescheduleQueued = true;
   scheduleChain = scheduleChain
     .then(async () => {
+      rescheduleQueued = false;
       if (settings) {
         await scheduleNotifications();
         await scheduleFocus();
@@ -355,7 +377,7 @@ async function detectLocation() {
   let coords = null;
   try {
     const permission = await Geolocation.requestPermissions();
-    if (permission.location === 'granted' || permission.location === 'prompt') {
+    if (permission.location === 'granted' || permission.coarseLocation === 'granted') {
       const position = await Geolocation.getCurrentPosition({
         enableHighAccuracy: false,
         timeout: 8000,
@@ -376,17 +398,20 @@ async function detectLocation() {
     info = null;
   }
 
-  const timeZone =
-    info?.timezone?.id ||
-    (coords ? Intl.DateTimeFormat().resolvedOptions().timeZone : null) ||
-    'UTC';
+  // مع VPN أو التجوال قد يشير عنوان IP إلى بلد آخر؛ نثق ببياناته فقط إن كان قريباً من GPS.
+  const point = coords ? { lat: coords.latitude, lng: coords.longitude } : null;
+  const ipPoint = info ? { lat: Number(info.latitude), lng: Number(info.longitude) } : null;
+  const useIp = !!info && (!point || Core.distanceKm(point, ipPoint) <= 300);
+  const nearby = point && !useIp ? Core.nearestCity(window.SALATI_CITIES, point) : null;
   const location = Core.sanitizeLocation({
-    name: info?.city || info?.region || 'موقعي',
-    country: info?.country || '',
-    countryCode: info?.country_code || '',
-    lat: coords?.latitude ?? info?.latitude,
-    lng: coords?.longitude ?? info?.longitude,
-    timezone: timeZone,
+    name: (useIp ? info.city || info.region : nearby?.name) || 'موقعي',
+    country: (useIp ? info.country : nearby?.country) || '',
+    countryCode: (useIp ? info.country_code : nearby?.cc) || '',
+    lat: point?.lat ?? info?.latitude,
+    lng: point?.lng ?? info?.longitude,
+    timezone: (useIp ? info.timezone?.id : null)
+      || (point ? Intl.DateTimeFormat().resolvedOptions().timeZone : null)
+      || 'UTC',
     source: 'ip'
   });
   if (!location) throw new Error('تعذّر تحديد الموقع. اختر مدينتك من البحث.');
@@ -506,21 +531,20 @@ const api = {
     await readyPromise;
     if (!(await ensureNotificationPermission(true))) return false;
     try {
+      const { next } = PrayerCore.buildDayPayload(settings);
       await LocalNotifications.schedule({
         notifications: [{
           id: TEST_NOTIFICATION_ID,
           title: 'تجربة التنبيه',
-          body: `هكذا سيصلك تنبيه الصلاة القادمة: ${Core.PRAYER_NAMES.fajr} ${
-            Core.formatTime(PrayerCore.buildDayPayload(settings).times.fajr, settings)
-          }`,
+          body: `هكذا سيصلك تنبيه الصلاة القادمة: ${next.name} ${Core.formatTime(next.timeISO, settings)}`,
           schedule: { at: new Date(Date.now() + 1500), allowWhileIdle: true },
           isExactNotification: await canUseExactAlarms(),
           sound: 'default',
           extra: {
             kind: 'pre',
-            prayerKey: 'fajr',
-            prayerName: Core.PRAYER_NAMES.fajr,
-            timeISO: PrayerCore.buildDayPayload(settings).times.fajr,
+            prayerKey: next.key,
+            prayerName: next.name,
+            timeISO: next.timeISO,
             sound: 'none',
             volume: settings.volume,
             test: true

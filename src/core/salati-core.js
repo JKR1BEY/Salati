@@ -527,7 +527,23 @@
     return COUNTRY_METHOD[code] || 'MuslimWorldLeague';
   }
 
-  function buildParams(lib, settings) {
+  const HIJRI_MONTH = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', {
+    month: 'numeric', timeZone: 'UTC'
+  });
+
+  // تقويم أم القرى يؤخّر العشاء في السعودية إلى 120 دقيقة بعد المغرب طوال رمضان.
+  function isSaudiRamadan(settings, methodId, anchor) {
+    if (methodId !== 'UmmAlQura' || !anchor) return false;
+    if (String(settings?.location?.countryCode || '').toUpperCase() !== 'SA') return false;
+    const noon = dateAtUtcNoon({
+      year: anchor.getFullYear(), month: anchor.getMonth() + 1, day: anchor.getDate()
+    });
+    const month = HIJRI_MONTH.formatToParts(addDays(noon, Number(settings.hijriOffset) || 0))
+      .find((part) => part.type === 'month')?.value;
+    return Number(month) === 9;
+  }
+
+  function buildParams(lib, settings, anchor) {
     const { CalculationMethod, Madhab, HighLatitudeRule } = lib;
     const methodId = resolveMethodId(settings, CalculationMethod);
     const factory = CalculationMethod[methodId] || CalculationMethod.MuslimWorldLeague;
@@ -538,6 +554,7 @@
       : settings?.highLatitude === 'twilight'
         ? HighLatitudeRule.TwilightAngle
         : HighLatitudeRule.MiddleOfTheNight;
+    if (isSaudiRamadan(settings, methodId, anchor)) params.adjustments.isha += 30;
     return params;
   }
 
@@ -574,7 +591,7 @@
   function calculateForAnchor(lib, settings, anchor) {
     const { Coordinates, PrayerTimes } = lib;
     const coords = new Coordinates(settings.location.lat, settings.location.lng);
-    const times = new PrayerTimes(coords, anchor, buildParams(lib, settings));
+    const times = new PrayerTimes(coords, anchor, buildParams(lib, settings, anchor));
     const out = {};
     for (const key of PRAYER_KEYS) {
       const value = times[key];
@@ -708,6 +725,35 @@
     return entries.sort((a, b) => a.at - b.at);
   }
 
+  // عند وجود حد للنظام (iOS: 64) نُبقي التنبيه المسبق للأيام القريبة فقط،
+  // ونعطي بقية السعة لتنبيهات الأذان كي تغطي أطول مدة ممكنة.
+  function limitNotifications(entries, max) {
+    if (entries.length <= max) return entries;
+    const pre = entries.filter((entry) => entry.kind === 'pre').slice(0, Math.min(15, Math.floor(max / 4)));
+    const adhan = entries.filter((entry) => entry.kind === 'adhan').slice(0, max - pre.length);
+    return [...pre, ...adhan].sort((a, b) => a.at - b.at);
+  }
+
+  function distanceKm(a, b) {
+    const rad = (value) => (Number(value) * Math.PI) / 180;
+    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+      + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    return 12_742 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  function nearestCity(cities, point, maxKm = 300) {
+    let best = null;
+    let bestKm = maxKm;
+    for (const city of cities || []) {
+      const km = distanceKm(point, city);
+      if (km <= bestKm) {
+        best = city;
+        bestKm = km;
+      }
+    }
+    return best;
+  }
+
   function focusSchedule(settings, payload) {
     const adhanMs = Date.parse(payload?.timeISO);
     if (!Number.isFinite(adhanMs)) return null;
@@ -790,6 +836,9 @@
   }
 
   return {
+    limitNotifications,
+    distanceKm,
+    nearestCity,
     PRAYER_KEYS,
     NEXT_KEYS,
     PRAYERS,

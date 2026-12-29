@@ -60,3 +60,31 @@ test('الجدولة تتجاهل المواعيد الماضية', () => {
   const entries = Core.notificationSchedule(settings, PrayerCore.buildDayPayload(settings, { now }), { now });
   assert.deepEqual(entries.map((entry) => `${entry.prayerKey}:${entry.kind}`), ['isha:pre', 'isha:adhan']);
 });
+
+test('عشاء رمضان في السعودية 120 دقيقة بعد المغرب', () => {
+  const makkah = { name: 'مكة', countryCode: 'SA', lat: 21.4225, lng: 39.8262, timezone: 'Asia/Riyadh' };
+  const gap = (location, date) => {
+    const { times } = PrayerCore.buildDayPayload(
+      Core.deepMerge(Core.DEFAULT_SETTINGS, { location }), { now: Date.parse(date) }
+    );
+    return (Date.parse(times.isha) - Date.parse(times.maghrib)) / 60_000;
+  };
+  assert.equal(gap(makkah, '2026-02-25T09:00Z'), 120);
+  assert.equal(gap(makkah, '2026-04-25T09:00Z'), 90);
+  assert.equal(gap({ ...makkah, countryCode: 'YE' }, '2026-02-25T09:00Z'), 90);
+});
+
+test('حد التنبيهات يُبقي الأذان لأطول مدة', () => {
+  const entries = Array.from({ length: 140 }, (_, i) => ({ id: i, at: i, kind: i % 2 ? 'adhan' : 'pre' }));
+  const limited = Core.limitNotifications(entries, 50);
+  assert.equal(limited.length, 50);
+  assert.equal(limited.filter((entry) => entry.kind === 'adhan').length, 38);
+  assert.deepEqual(limited.map((entry) => entry.at), limited.map((entry) => entry.at).sort((a, b) => a - b));
+  assert.equal(Core.limitNotifications(entries.slice(0, 10), 50).length, 10);
+});
+
+test('أقرب مدينة ضمن المسافة المسموحة فقط', () => {
+  const cities = Object.values(CITIES);
+  assert.equal(Core.nearestCity(cities, { lat: 40, lng: 32.8 }).name, 'أنقرة');
+  assert.equal(Core.nearestCity(cities, { lat: 0, lng: 0 }), null);
+});

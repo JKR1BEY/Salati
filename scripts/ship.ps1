@@ -43,6 +43,33 @@ if (-not $token) {
 
 Write-Output "== Shipping Salati $version =="
 
+$currentBranch = (git rev-parse --abbrev-ref HEAD).Trim()
+if ($currentBranch -ne $branch) {
+  throw "Ship from '$branch' only (current branch: $currentBranch)."
+}
+
+# Test and build before anything is committed or pushed.
+npm.cmd test
+Assert-LastExit "npm test"
+if (Test-Path "release") {
+  Get-ChildItem "release" -Force | Remove-Item -Recurse -Force
+}
+npm.cmd run dist
+Assert-LastExit "npm run dist"
+
+$assets = @(
+  @{ path = "release\Salati-Setup-$version.exe"; name = "Salati-Setup-$version.exe"; ct = "application/x-msdownload" },
+  @{ path = "release\latest.yml"; name = "latest.yml"; ct = "text/yaml" },
+  @{ path = "release\Salati-Setup-$version.exe.blockmap"; name = "Salati-Setup-$version.exe.blockmap"; ct = "application/octet-stream" }
+)
+foreach ($asset in $assets) {
+  if (-not (Test-Path $asset.path)) { throw "Missing build artifact: $($asset.path)" }
+}
+$manifest = Get-Content "release\latest.yml" -Raw
+if ($manifest -notmatch "version:\s*$([regex]::Escape($version))") {
+  throw "latest.yml version does not match package.json ($version)."
+}
+
 git add -A
 Assert-LastExit "git add"
 
@@ -76,25 +103,6 @@ Assert-LastExit "git push"
 $commit = (git rev-parse HEAD).Trim()
 Write-Output "Pushed $branch at $commit"
 
-if (Test-Path "release") {
-  Get-ChildItem "release" -Force | Remove-Item -Recurse -Force
-}
-npm.cmd run dist
-Assert-LastExit "npm run dist"
-
-$assets = @(
-  @{ path = "release\Salati-Setup-$version.exe"; name = "Salati-Setup-$version.exe"; ct = "application/x-msdownload" },
-  @{ path = "release\latest.yml"; name = "latest.yml"; ct = "text/yaml" },
-  @{ path = "release\Salati-Setup-$version.exe.blockmap"; name = "Salati-Setup-$version.exe.blockmap"; ct = "application/octet-stream" }
-)
-foreach ($asset in $assets) {
-  if (-not (Test-Path $asset.path)) { throw "Missing build artifact: $($asset.path)" }
-}
-$manifest = Get-Content "release\latest.yml" -Raw
-if ($manifest -notmatch "version:\s*$([regex]::Escape($version))") {
-  throw "latest.yml version does not match package.json ($version)."
-}
-
 $hdr = @{
   Authorization = "Bearer $token"
   "User-Agent" = "Salati/1.0"
@@ -103,19 +111,20 @@ $hdr = @{
 $releaseBody = @"
 Salati $version
 
-- Fixed the up/down bounce and jitter near the taskbar. Widget geometry now comes from the stable docked appbar rectangle (ABM_GETTASKBARPOS, scaled to DIPs) instead of the sliding Auto-Hide rect, so no setBounds, zoom change or popup move runs on every 60 ms probe sample.
-- Added visibility hysteresis: the widget shows only after a real strip of the taskbar appears and hides only after it drops below a much smaller sliver. Hovering at the Auto-Hide edge can no longer flip show/hide repeatedly.
-- Removed redundant taskbar re-syncs from main-window show/hide/minimize/restore events and the 300 ms timer; they were repositioning the widget and menu for state changes that do not affect the taskbar.
-- Fixed the popup blur/focus race: blur suppression now lasts until activation finishes, and the menu is aligned once before opening, so the first click cannot open, instantly close, then reopen the menu.
-- Kept the widget fully transparent (text and times only, no box or border), theme-synced, clickable from other apps or while the main window is in the tray, with RTL Arabic, zero-lag updates and clean UTF-8.
-- Clean production build with zero mojibake.
+- Isha is now announced on summer nights when it falls after midnight, and stays the upcoming prayer until its time.
+- A custom adhan file no longer plays in full as the early reminder; it plays only when the prayer time begins.
+- Isha in Saudi Arabia follows the Umm al-Qura Ramadan schedule (120 minutes after Maghrib).
+- The main window no longer pops up at adhan when it was closed to the background, and the focus countdown ends exactly at adhan.
+- The 24-hour clock choice survives a restart after restoring defaults, and choosing a city during first-run detection is respected.
+- Settings are saved safely, and the backup update path verifies the installer checksum before running it.
+- The desktop shortcut now works when the Desktop folder is inside OneDrive.
 "@
 $releasePayload = @{
   tag_name = $tag
   target_commitish = $branch
   name = "Salati $version"
   body = $releaseBody
-  draft = $false
+  draft = $true
   prerelease = $false
 } | ConvertTo-Json -Depth 6
 $releaseBytes = [System.Text.Encoding]::UTF8.GetBytes($releasePayload)
@@ -142,6 +151,13 @@ foreach ($asset in $assets) {
   $uploadUrl = "https://uploads.github.com/repos/$owner/$repo/releases/$($release.id)/assets?name=" + [Uri]::EscapeDataString($asset.name)
   $uploaded = Invoke-RestMethod -Uri $uploadUrl -Headers @{ Authorization = "Bearer $token"; "User-Agent" = "Salati/1.0" } -Method Post -InFile $asset.path -ContentType $asset.ct
   Write-Output "Uploaded $($uploaded.name) ($($uploaded.size) bytes)"
+}
+
+# Publish only once every file is attached, so updaters never see a partial release.
+if ($release.draft) {
+  $publishBody = @{ draft = $false; make_latest = "true" } | ConvertTo-Json
+  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$owner/$repo/releases/$($release.id)" -Headers $hdr -Method Patch -Body $publishBody -ContentType "application/json"
+  Write-Output "Published release $tag"
 }
 
 foreach ($asset in $assets) {

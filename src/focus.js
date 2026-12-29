@@ -7,7 +7,7 @@
   const actionBtn = $('focusClose');
   const actionMenu = $('focusActionMenu');
   const turnOffBtn = $('focusTurnOff');
-  let focus = { active: false, endsAt: 0, adhanAt: 0, dismissOnAdhan: true, timeZone: 'UTC', timeFormat: '12' };
+  let focus = { active: false, closeAt: 0, timeZone: 'UTC', timeFormat: '12' };
   let rafId = 0;
   let lastSecond = -1;
   let lastClock = '';
@@ -77,11 +77,7 @@
   // الحساب دائماً من الهدف الزمني الحقيقي، لا من عدّاد محلي يُنقَص كل ثانية.
   // rAF يمنع تجمد setInterval حين تنشغل طبقات الزجاج بإعادة الرسم.
   function remainingMs(now) {
-    let remaining = focus.endsAt - now;
-    if (focus.dismissOnAdhan && focus.adhanAt > now) {
-      remaining = Math.min(remaining, focus.adhanAt - now);
-    }
-    return remaining;
+    return focus.closeAt - now;
   }
 
   function tick() {
@@ -133,12 +129,13 @@
   function openOverlay(payload) {
     if (!payload) return;
     setActionMenu(false, false);
+    const now = Date.now();
     const adhanMs = Date.parse(payload.timeISO);
+    const endsAt = now + (Number(payload.durationMinutes) || 5) * 60_000;
     focus = {
       active: true,
-      endsAt: Date.now() + (Number(payload.durationMinutes) || 5) * 60_000,
-      adhanAt: Number.isFinite(adhanMs) ? adhanMs : 0,
-      dismissOnAdhan: payload.dismissOnAdhan !== false,
+      // يُحسب مرة واحدة: مقارنته بالأذان كل إطار كانت تعيد المدة كاملة لحظة دخوله.
+      closeAt: payload.dismissOnAdhan !== false && adhanMs > now ? Math.min(endsAt, adhanMs) : endsAt,
       timeZone: payload.timeZone || 'UTC',
       timeFormat: payload.timeFormat || '12'
     };

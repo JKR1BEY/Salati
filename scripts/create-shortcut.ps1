@@ -17,7 +17,7 @@ Move-Item $tempLnk (Join-Path $arabicFolder 'Salati.lnk') -Force
 # English-named shortcut at the top level (for "Salati" search).
 Copy-Item (Join-Path $arabicFolder 'Salati.lnk') (Join-Path $sm 'Salati.lnk') -Force
 # Desktop shortcut (English name).
-$desktopLnk = Join-Path $env:USERPROFILE 'Desktop\Salati.lnk'
+$desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Salati.lnk'
 $sc2 = $ws.CreateShortcut($desktopLnk)
 $sc2.TargetPath = (Join-Path $InstallDir 'Salati.exe')
 $sc2.IconLocation = ((Join-Path $InstallDir 'Salati.exe') + ',0')

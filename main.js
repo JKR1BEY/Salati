@@ -17,6 +17,9 @@ const fs = require('fs');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
+const crypto = require('crypto');
+const { Readable, Transform } = require('stream');
+const { pipeline } = require('stream/promises');
 const {
   Coordinates,
   PrayerTimes,
@@ -127,6 +130,7 @@ let focusFullScreenActive = false;
 let focusRestoreFullScreen = false;
 let focusGlassWin = null;
 let focusGlassActive = false;
+let focusRestoreWindow = false;
 let focusLastPayload = null;
 let focusTexts = { verse: '—', verseRef: '—', hadith: '—', hadithRef: '—', prayer: '—' };
 let focusSession = 0;
@@ -162,9 +166,17 @@ function compareVersions(a, b) {
 }
 
 function readJsonFile(file) {
+  let text;
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    text = fs.readFileSync(file, 'utf8');
   } catch {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // ملف تالف: نحتفظ بنسخة منه قبل أن تُكتب الإعدادات الافتراضية فوقه.
+    try { fs.copyFileSync(file, `${file}.corrupt`); } catch { /* ignore */ }
     return null;
   }
 }
@@ -211,21 +223,23 @@ function loadSettings() {
   if (!VALID_SOUNDS.includes(merged.sound) || (merged.sound === 'custom' && !merged.customSoundPath)) {
     merged.sound = DEFAULT_SETTINGS.sound;
   }
-  if (!Number.isFinite(merged.location.lat) || !Number.isFinite(merged.location.lng)) {
-    merged.location = { ...DEFAULT_SETTINGS.location };
-  }
-  merged.location.lat = clamp(Number(merged.location.lat), -90, 90);
-  merged.location.lng = clamp(Number(merged.location.lng), -180, 180);
-  if (!merged.location.timezone) {
-    try { merged.location.timezone = tzlookup(merged.location.lat, merged.location.lng); } catch { merged.location.timezone = 'UTC'; }
-  }
+  merged.location = Core.sanitizeLocation(merged.location, { tzlookup }) || { ...DEFAULT_SETTINGS.location };
   return merged;
 }
 
 function saveSettings() {
   try {
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+    const content = JSON.stringify(settings, null, 2);
+    const temporary = `${settingsPath}.tmp`;
+    try {
+      // الاستبدال الذرّي يمنع ملفاً مبتوراً إن انقطعت الكتابة.
+      fs.writeFileSync(temporary, content, 'utf8');
+      fs.renameSync(temporary, settingsPath);
+    } catch {
+      // قد يقفل برنامج آخر الملف لحظياً على Windows؛ نكتب مباشرة كحل بديل.
+      fs.writeFileSync(settingsPath, content, 'utf8');
+    }
   } catch (err) {
     console.error('تعذّر حفظ الإعدادات:', err.message);
   }
@@ -371,10 +385,21 @@ async function downloadReleaseSilently(releaseUrl, version) {
   });
   if (!res.ok) throw new Error(`GitHub release lookup failed (${res.status})`);
   const data = await res.json();
+  const assets = data.assets || [];
   const wantedName = `Salati-Setup-${String(version).replace(/^v/i, '')}.exe`;
-  const asset = (data.assets || []).find((item) => item.name === wantedName)
-    || (data.assets || []).find((item) => /^Salati-Setup-.*\.exe$/i.test(item.name || ''));
-  if (!asset || !asset.browser_download_url) throw new Error('No installer asset found in the GitHub release.');
+  const asset = assets.find((item) => item.name === wantedName);
+  const manifestAsset = assets.find((item) => item.name === 'latest.yml');
+  if (!asset?.browser_download_url || !manifestAsset?.browser_download_url) {
+    throw new Error('No verifiable installer found in the GitHub release.');
+  }
+
+  // نفس الفحص الذي يجريه electron-updater: لا نشغّل مثبّتاً لا تطابق بصمته latest.yml.
+  const manifest = await fetch(manifestAsset.browser_download_url, { headers: { 'User-Agent': 'Salati/1.0' } });
+  if (!manifest.ok) throw new Error(`Update manifest download failed (${manifest.status})`);
+  const manifestText = await manifest.text();
+  const expectedPath = /^path:\s*(.+?)\s*$/m.exec(manifestText)?.[1];
+  const expectedHash = /^sha512:\s*(\S+)\s*$/m.exec(manifestText)?.[1];
+  if (expectedPath !== wantedName || !expectedHash) throw new Error('Update manifest does not match the installer.');
 
   setUpdaterState({ status: 'downloading', version, percent: 0, error: null });
   const download = await fetch(asset.browser_download_url, {
@@ -382,28 +407,29 @@ async function downloadReleaseSilently(releaseUrl, version) {
   });
   if (!download.ok || !download.body) throw new Error(`Installer download failed (${download.status})`);
   const total = Number(download.headers.get('content-length')) || 0;
-  const target = path.join(app.getPath('temp'), path.basename(asset.name || wantedName));
-  const file = fs.createWriteStream(target);
-  const reader = download.body.getReader();
+  const directory = fs.mkdtempSync(path.join(app.getPath('temp'), 'salati-update-'));
+  const target = path.join(directory, wantedName);
+  const hash = crypto.createHash('sha512');
   let received = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      received += value.length;
-      if (!file.write(value)) await new Promise((resolve) => file.once('drain', resolve));
-      if (total) setUpdaterState({ percent: Math.min(100, Math.round((received * 100) / total)) });
+  let lastPercent = 0;
+  const meter = new Transform({
+    transform(chunk, _encoding, callback) {
+      hash.update(chunk);
+      received += chunk.length;
+      const percent = total ? Math.min(100, Math.round((received * 100) / total)) : 0;
+      if (percent !== lastPercent) {
+        lastPercent = percent;
+        setUpdaterState({ percent });
+      }
+      callback(null, chunk);
     }
-    await new Promise((resolve, reject) => {
-      file.once('error', reject);
-      file.end(resolve);
-    });
+  });
+  try {
+    await pipeline(Readable.fromWeb(download.body), meter, fs.createWriteStream(target));
+    if (hash.digest('base64') !== expectedHash) throw new Error('Installer checksum mismatch.');
   } catch (error) {
-    file.destroy();
+    fs.rmSync(directory, { recursive: true, force: true });
     throw error;
-  } finally {
-    if (typeof reader.releaseLock === 'function') reader.releaseLock();
   }
   setUpdaterState({ status: 'ready', version, percent: 100, error: null });
   return launchSilentInstaller(target);
@@ -428,6 +454,7 @@ function applyPreparedUpdate() {
     try {
       autoUpdater.quitAndInstall(true, true);
     } catch (error) {
+      isQuitting = false;
       setUpdaterState({ status: 'error', error: String(error?.message || error) });
     }
   }, 150);
@@ -831,10 +858,18 @@ function createFocusGlassWindow() {
     focusGlassWin = null;
     if (focusGlassActive) {
       focusGlassActive = false;
-      if (win && !win.isDestroyed() && !win.isVisible()) win.show();
+      if (focusLastPayload?.preview) focusLastPayload = null;
+      restoreWindowAfterFocus();
     }
   });
   return focusGlassWin;
+}
+
+// نعيد النافذة الرئيسية فقط إن كانت ظاهرة قبل شاشة التركيز، لا إن كانت في الخلفية.
+function restoreWindowAfterFocus() {
+  const restore = focusRestoreWindow;
+  focusRestoreWindow = false;
+  if (restore && win && !win.isDestroyed() && !win.isVisible()) win.show();
 }
 
 function sendToFocusGlass(channel, payload) {
@@ -899,7 +934,9 @@ function showFocusGlass(payload, day) {
   try {
     createFocusGlassWindow();
     if (!focusGlassWin) throw new Error('focus glass window unavailable');
-    if (win && !win.isDestroyed() && !win.isMinimized() && win.isVisible()) win.hide();
+    const windowShown = !!win && !win.isDestroyed() && !win.isMinimized() && win.isVisible();
+    if (!focusGlassActive) focusRestoreWindow = windowShown;
+    if (windowShown) win.hide();
     sendToFocusGlass('theme:changed', resolveTheme());
     sendToFocusGlass('focus:show', focusLastPayload);
     sendToFocusGlass('focus:texts', focusTexts);
@@ -918,6 +955,8 @@ function showFocusGlass(payload, day) {
 }
 
 function hideFocusGlass(reason = 'manual') {
+  // يُستدعى عند كل أذان؛ لا شيء يُخفى أو يُستعاد إن لم تكن الشاشة معروضة.
+  if (!focusGlassActive && !focusFullScreenActive) return;
   lastFocusHideReason = reason || 'manual';
   clearTimeout(focusCloseNoticeTimer);
   focusCloseNoticeTimer = null;
@@ -929,8 +968,9 @@ function hideFocusGlass(reason = 'manual') {
     focusGlassWin.hide();
   }
   setFocusFullScreen(false);
-  if (win && !win.isDestroyed() && !win.isVisible()) win.show();
+  restoreWindowAfterFocus();
   broadcast('focus:hide', { reason });
+  sendToFocusGlass('focus:hide', { reason });
 }
 
 function showTrayHintOnce() {
@@ -1918,7 +1958,7 @@ function registerIpc() {
   ipcMain.handle('settings:reset', () => {
     const location = { ...settings.location };
     const trayHintShown = settings.trayHintShown;
-    settings = deepMerge(DEFAULT_SETTINGS, { location, trayHintShown });
+    settings = deepMerge(DEFAULT_SETTINGS, { location, trayHintShown, timeFormatDefaultMigrated: true });
     saveSettings();
     applyAutoLaunch();
     applyTheme();
@@ -2129,6 +2169,8 @@ async function firstRunDetection() {
   if (!settings || settings.location.source !== 'default') return;
   try {
     const detected = await detectLocation();
+    // ربما اختار المستخدم مدينته أثناء انتظار الشبكة؛ اختياره له الأولوية.
+    if (settings.location.source !== 'default') return;
     settings.location = { ...detected };
     saveSettings();
     lastTraySignature = '';
