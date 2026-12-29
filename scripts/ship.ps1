@@ -35,7 +35,10 @@ $tag = "v$version"
 $token = $env:GH_TOKEN
 if (-not $token) { $token = $env:GITHUB_TOKEN }
 if (-not $token) {
-  try { $token = (& gh auth token 2>$null).Trim() } catch { $token = $null }
+  # gh may print a notice on stderr; with "Stop", PowerShell 5.1 treats it as a failure.
+  $ErrorActionPreference = "Continue"
+  try { $token = "$(& gh auth token 2>$null)".Trim() } catch { $token = $null }
+  $ErrorActionPreference = "Stop"
 }
 if (-not $token) {
   throw "Set GH_TOKEN or GITHUB_TOKEN, or install gh and run 'gh auth login'."
