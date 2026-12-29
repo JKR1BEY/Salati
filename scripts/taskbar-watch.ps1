@@ -1,6 +1,7 @@
 # Salati — reports the real Shell_TrayWnd state so the taskbar widget can hide
 # and reposition in sync with the Windows taskbar (auto-hide, Show desktop,
-# Explorer restarts). Emits one compact JSON line every ~250 ms.
+# Explorer restarts). Samples the native state at 60 ms but emits a compact JSON
+# line only when it actually changes, so a steady taskbar costs no IPC at all.
 $ErrorActionPreference = 'SilentlyContinue'
 
 $personalizeKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -45,10 +46,27 @@ public static class SalatiTaskbar {
     IntPtr result = SHAppBarMessage(0x0004, ref data);
     return (int)(result.ToInt64() & 0x01);
   }
+
+  // ABM_GETTASKBARPOS (0x0005) gives the docked, fully shown appbar rectangle.
+  // Comparing the live rect with it distinguishes a shown bar from the thin
+  // sliver that Windows leaves behind when auto-hide slides the bar away.
+  public static bool TaskbarPos(IntPtr hWnd, out RECT rect, out uint edge) {
+    APPBARDATA data = new APPBARDATA();
+    data.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
+    data.hWnd = hWnd;
+    IntPtr result = SHAppBarMessage(0x0005, ref data);
+    rect = data.rc;
+    edge = data.uEdge;
+    return result != IntPtr.Zero;
+  }
 }
 '@
 
-$poll = 250
+$poll = 60
+$rect = New-Object 'SalatiTaskbar+RECT'
+$dockRect = New-Object 'SalatiTaskbar+RECT'
+[uint32]$dockEdge = 0
+$lastEmitted = ''
 
 while ($true) {
   if ($themeTicks -le 0) {
@@ -59,13 +77,14 @@ while ($true) {
   $themeTicks--
 
   $hwnd = [SalatiTaskbar]::FindWindow('Shell_TrayWnd', $null)
-  $rect = New-Object 'SalatiTaskbar+RECT'
   $visible = $false
   $ok = $false
+  $dockOk = $false
 
   if ($hwnd -ne [IntPtr]::Zero) {
     $ok = [SalatiTaskbar]::GetWindowRect($hwnd, [ref]$rect)
     $visible = [SalatiTaskbar]::IsWindowVisible($hwnd)
+    $dockOk = [SalatiTaskbar]::TaskbarPos($hwnd, [ref]$dockRect, [ref]$dockEdge)
   }
 
   $autoHide = ([SalatiTaskbar]::AutoHide($hwnd) -eq 1)
@@ -73,6 +92,7 @@ while ($true) {
   $visibleText = if ($visible) { 'true' } else { 'false' }
   $autoText = if ($autoHide) { 'true' } else { 'false' }
   $lightText = if ($systemLight) { 'true' } else { 'false' }
+  $dockOkText = if ($dockOk) { 'true' } else { 'false' }
 
   $json = '{"ok":' + $okText +
           ',"visible":' + $visibleText +
@@ -81,9 +101,18 @@ while ($true) {
           ',"left":' + $rect.Left +
           ',"top":' + $rect.Top +
           ',"right":' + $rect.Right +
-          ',"bottom":' + $rect.Bottom + '}'
+          ',"bottom":' + $rect.Bottom +
+          ',"dockOk":' + $dockOkText +
+          ',"dockEdge":' + $dockEdge +
+          ',"dockLeft":' + $dockRect.Left +
+          ',"dockTop":' + $dockRect.Top +
+          ',"dockRight":' + $dockRect.Right +
+          ',"dockBottom":' + $dockRect.Bottom + '}'
 
-  [Console]::Out.WriteLine($json)
-  [Console]::Out.Flush()
+  if ($json -ne $lastEmitted) {
+    [Console]::Out.WriteLine($json)
+    [Console]::Out.Flush()
+    $lastEmitted = $json
+  }
   Start-Sleep -Milliseconds $poll
 }

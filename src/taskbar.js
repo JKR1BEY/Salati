@@ -18,6 +18,7 @@ const state = {
 };
 
 let tickTimer = null;
+let lastCountdownSecond = -1;
 let currentTimeCache = { key: '', text: '—' };
 
 function setText(node, value) {
@@ -45,15 +46,21 @@ function formatTime(iso) {
   }
 }
 
-function formatCountdown(iso) {
-  if (!iso) return '00:00:00';
-  const ms = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(ms)) return '00:00:00';
+function countdownText(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+// Always derive the remaining time from the real target timestamp so the
+// display cannot drift or freeze when the transparent window repaints.
+function nextRemaining() {
+  const iso = state.today?.next?.timeISO;
+  if (!iso) return NaN;
+  const ms = Date.parse(iso) - Date.now();
+  return Number.isFinite(ms) ? ms : NaN;
 }
 
 // Match the Windows taskbar itself (SystemUsesLightTheme), not the app theme,
@@ -65,16 +72,17 @@ function applyTheme() {
   el.bar.classList.toggle('light', light);
 }
 
-async function refreshAppearance() {
-  try {
-    const appearance = await api.getTaskbarAppearance();
-    if (appearance && typeof appearance.light === 'boolean') {
-      state.systemLight = appearance.light;
-      applyTheme();
-    }
-  } catch {
-    /* keep the media-query fallback */
-  }
+function refreshAppearance() {
+  api.getTaskbarAppearance()
+    .then((appearance) => {
+      if (appearance && typeof appearance.light === 'boolean') {
+        state.systemLight = appearance.light;
+        applyTheme();
+      }
+    })
+    .catch(() => {
+      /* keep the media-query fallback */
+    });
 }
 
 function renderStatus() {
@@ -84,8 +92,8 @@ function renderStatus() {
   const nextName = next.tomorrow
     ? (next.name === 'الفجر' ? 'فجر الغد' : `${next.name || ''} غدًا`)
     : (next.name || '—');
-  // The previous-prayer time only changes when the payload changes; format it
-  // once instead of rebuilding an Intl formatter every second.
+  // The previous-prayer time only changes with the payload; format it once
+  // per change instead of rebuilding an Intl formatter on every frame.
   const timeKey = `${next.prevTimeISO || ''}|${use12Hour() ? 12 : 24}|${state.today.timezone || ''}`;
   if (timeKey !== currentTimeCache.key) {
     currentTimeCache = { key: timeKey, text: formatTime(next.prevTimeISO) };
@@ -94,35 +102,39 @@ function renderStatus() {
   setText(el.currentName, currentName);
   setText(el.currentTime, currentTimeCache.text);
   setText(el.nextName, nextName);
-  setText(el.countdown, formatCountdown(next.timeISO));
+  const remaining = nextRemaining();
+  lastCountdownSecond = Number.isFinite(remaining) ? Math.ceil(remaining / 1000) : -1;
+  setText(el.countdown, Number.isFinite(remaining) ? countdownText(remaining) : '00:00:00');
 }
 
-async function refreshAll() {
-  try {
-    const [settings, today] = await Promise.all([api.getSettings(), api.getToday()]);
-    if (settings?.settings) state.settings = settings.settings;
-    if (today) state.today = today;
-    applyTheme();
-    renderStatus();
-  } catch (error) {
-    console.error('taskbar: failed to initialise', error);
-  }
-}
-
-async function refreshToday() {
-  try {
-    const today = await api.getToday();
-    if (today) {
-      state.today = today;
+function refreshAll() {
+  return Promise.all([api.getSettings(), api.getToday()])
+    .then(([settings, today]) => {
+      if (settings?.settings) state.settings = settings.settings;
+      if (today) state.today = today;
+      applyTheme();
       renderStatus();
-    }
-  } catch (error) {
-    console.error('taskbar: failed to refresh today', error);
-  }
+    })
+    .catch((error) => {
+      console.error('taskbar: failed to initialise', error);
+    });
+}
+
+function refreshToday() {
+  return api.getToday()
+    .then((today) => {
+      if (today) {
+        state.today = today;
+        renderStatus();
+      }
+    })
+    .catch((error) => {
+      console.error('taskbar: failed to refresh today', error);
+    });
 }
 
 // As soon as the countdown hits zero, swap to the new current/next prayer
-// immediately instead of waiting for the next slow refresh.
+// immediately instead of waiting for a slow periodic refresh.
 function switchIfDue() {
   const iso = state.today?.next?.timeISO;
   if (!iso || state.refreshing) return;
@@ -137,30 +149,33 @@ function switchIfDue() {
     .finally(() => {
       state.refreshing = false;
       renderStatus();
-      scheduleTick();
+      resync();
     });
 }
 
+// One cheap timestamp subtraction per displayed second: no 60 fps render loop,
+// no IPC, no Intl formatting and no re-render while the second is unchanged.
 function tick() {
   if (!state.today) return;
-  renderStatus();
-  switchIfDue();
+  const remaining = nextRemaining();
+  if (Number.isFinite(remaining) && remaining <= 0) {
+    switchIfDue();
+    return;
+  }
+  if (!Number.isFinite(remaining)) return;
+  const second = Math.ceil(remaining / 1000);
+  if (second === lastCountdownSecond) return;
+  lastCountdownSecond = second;
+  setText(el.countdown, countdownText(remaining));
 }
 
-// Align every tick to the system clock second so the countdown flips in sync
-// with the Windows clock instead of drifting with a plain 1s interval.
-function scheduleTick() {
-  clearTimeout(tickTimer);
-  const wait = 1000 - (Date.now() % 1000) + 6;
-  tickTimer = setTimeout(() => {
-    tick();
-    scheduleTick();
-  }, wait);
-}
-
+// Aligned to the wall clock so the countdown never drifts, with exactly one
+// timer callback per second instead of a continuous animation-frame loop.
 function resync() {
+  clearTimeout(tickTimer);
   tick();
-  scheduleTick();
+  const wait = 1000 - (Date.now() % 1000) + 4;
+  tickTimer = setTimeout(resync, wait);
 }
 
 function bindEvents() {
@@ -183,7 +198,15 @@ function bindEvents() {
     state.settings = settings;
     applyTheme();
     renderStatus();
-    refreshToday();
+    resync();
+  });
+
+  // Main pushes the day payload whenever the next prayer changes, so the
+  // widget never needs a periodic times:today IPC poll.
+  api.onDayChanged((payload) => {
+    if (!payload) return;
+    state.today = payload;
+    renderStatus();
     resync();
   });
 
@@ -203,7 +226,6 @@ function bindEvents() {
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-      refreshToday();
       refreshAppearance();
       resync();
     }
@@ -212,11 +234,9 @@ function bindEvents() {
   window.addEventListener('focus', resync);
 }
 
-async function init() {
+function init() {
   bindEvents();
-  await Promise.all([refreshAll(), refreshAppearance()]);
-  resync();
-  setInterval(refreshToday, 30000);
+  refreshAll().then(refreshAppearance).then(resync);
 }
 
 init();

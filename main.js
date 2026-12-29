@@ -102,7 +102,6 @@ let oneClickRunning = false;
 let updateCheckRunning = false;
 let taskbarProbe = null;
 let taskbarProbeRestartTimer = null;
-let taskbarProbeSeenAt = 0;
 let taskbarNativeVisible = null;
 let taskbarSystemLight = null;
 let popup = null;
@@ -114,6 +113,16 @@ let popupPendingShow = false;
 let popupBlurTimer = null;
 let taskbarZoomValue = 0;
 let displaySyncTimer = null;
+// screen.getPrimaryDisplay()/getDisplayMatching() are synchronous native calls.
+// Cache them and refresh only on real display changes so the probe and the
+// safety net never compete with the widget click path on the main thread.
+let cachedPrimaryDisplay = null;
+let lastProbeKey = '';
+// Geometry comes from the docked appbar rect, never from the sliding auto-hide
+// rect. Keeping it stable stops the widget from moving or resizing on every
+// probe sample while Windows animates the taskbar.
+let taskbarDockThickness = TASKBAR_HEIGHT_FALLBACK;
+let taskbarEdge = 'bottom';
 let focusFullScreenActive = false;
 let focusRestoreFullScreen = false;
 let focusGlassWin = null;
@@ -713,6 +722,9 @@ function updateTray(force = false) {
 
     if (!force && signature === lastTraySignature) return;
     lastTraySignature = signature;
+    // Push the fresh day to the widget/menu directly so they never have to poll
+    // the main process with an expensive times:today IPC round-trip.
+    broadcast('day:changed', payload);
     tray.setContextMenu(buildTrayMenu());
   } catch (err) {
     console.error('تعذّر تحديث شريط المهام:', err.message);
@@ -952,29 +964,77 @@ function stopTaskbarProbe() {
   taskbarProbeRestartTimer = null;
   const probe = taskbarProbe;
   taskbarProbe = null;
-  taskbarProbeSeenAt = 0;
   taskbarNativeVisible = null;
+  lastProbeKey = '';
+  taskbarDockThickness = TASKBAR_HEIGHT_FALLBACK;
+  taskbarEdge = 'bottom';
   if (probe) {
     try { probe.kill(); } catch { /* ignore */ }
   }
+}
+
+function primaryDisplay() {
+  if (!cachedPrimaryDisplay) cachedPrimaryDisplay = screen.getPrimaryDisplay();
+  return cachedPrimaryDisplay;
 }
 
 // Shell_TrayWnd is the real Windows taskbar. Watching its rectangle instead of
 // guessing from work areas lets the bar follow auto-hide, fullscreen apps and
 // Explorer restarts exactly.
 function applyTaskbarProbe(state) {
-  taskbarProbeSeenAt = Date.now();
-  const display = screen.getPrimaryDisplay();
+  // The helper emits only real state changes; a signature guard prevents any
+  // duplicate reading from triggering native work.
+  const key = [
+    state.ok, state.visible, state.autoHide, state.left, state.top,
+    state.right, state.bottom, state.dockOk, state.dockTop,
+    state.dockBottom, state.dockLeft, state.dockRight, state.systemLight
+  ].join('|');
+  if (key === lastProbeKey) return;
+  lastProbeKey = key;
+
+  const display = primaryDisplay();
   const bounds = display.bounds;
   const left = Number(state.left) || 0;
   const top = Number(state.top) || 0;
   const right = Number(state.right) || 0;
   const bottom = Number(state.bottom) || 0;
-  // An auto-hidden taskbar keeps a 1-2px sliver on screen; require a real strip.
   const overlapX = Math.max(0, Math.min(right, bounds.x + bounds.width) - Math.max(left, bounds.x));
-  const overlapY = Math.max(0, Math.min(bottom, bounds.y + bounds.height) - Math.max(top, bounds.y));
+  const overlapY = Math.max(
+    0,
+    Math.min(bottom, bounds.y + bounds.height) - Math.max(top, bounds.y)
+  );
+
+  // ABM_GETTASKBARPOS is in physical pixels; scaleFactor converts it to the
+  // DIP coordinates used by BrowserWindow and the probe's virtualised rect.
+  // Keep this docked geometry fixed while auto-hide slides, so the widget
+  // never moves, resizes or changes zoom on every probe sample.
+  const dockEdge = Number(state.dockEdge);
+  if (state.dockOk && (dockEdge === 1 || dockEdge === 3)) {
+    const dockThicknessPx = Number(state.dockBottom) - Number(state.dockTop);
+    if (dockThicknessPx >= 24 && dockThicknessPx <= 240) {
+      taskbarDockThickness = clamp(
+        Math.round(dockThicknessPx / (display.scaleFactor || 1)),
+        24,
+        120
+      );
+      taskbarEdge = dockEdge === 1 ? 'top' : 'bottom';
+    }
+  }
+
+  const usable = !!state.ok && !!state.visible && overlapX > 4;
+  let visible = false;
+  if (usable) {
+    // IsWindowVisible() stays true for a hidden auto-hide bar, leaving only a
+    // thin sliver. A cursor parked at the edge makes Windows repeatedly slide
+    // the bar up and down; two thresholds stop show/hide thrashing without any
+    // timer or extra IPC on the click path.
+    const showAt = Math.max(14, Math.round(taskbarDockThickness * 0.5));
+    const hideAt = Math.max(6, Math.round(taskbarDockThickness * 0.18));
+    visible = taskbarNativeVisible === true ? overlapY > hideAt : overlapY >= showAt;
+  }
+
   const wasVisible = taskbarNativeVisible;
-  taskbarNativeVisible = !!state.ok && !!state.visible && overlapX > 40 && overlapY > 40;
+  taskbarNativeVisible = visible;
 
   // Windows can use a light taskbar independently from app theme, so mirror the
   // actual taskbar colour (SystemUsesLightTheme) instead of prefers-color-scheme.
@@ -984,10 +1044,9 @@ function applyTaskbarProbe(state) {
     broadcast('taskbar:appearance', { light });
   }
 
-  // Only touch the native window when its visibility actually changes; the
-  // probe fires four times per second and every call into the window manager
-  // competes with the click path.
-  if (wasVisible !== taskbarNativeVisible) syncTaskbarVisibility();
+  // Only a real state flip touches the native window. Sliding rect changes are
+  // deliberately ignored for geometry; that was the up/down bounce source.
+  if (wasVisible !== visible) syncTaskbarVisibility();
 }
 
 function startTaskbarProbe() {
@@ -1025,8 +1084,9 @@ function startTaskbarProbe() {
 
   const restart = () => {
     taskbarProbe = null;
-    taskbarProbeSeenAt = 0;
-    taskbarNativeVisible = null;
+    // Keep the last known taskbar state and dock geometry until the replacement
+    // probe reports; silence is not evidence that the taskbar came back.
+    lastProbeKey = '';
     if (isQuitting) return;
     clearTimeout(taskbarProbeRestartTimer);
     taskbarProbeRestartTimer = setTimeout(startTaskbarProbe, 1500);
@@ -1036,24 +1096,16 @@ function startTaskbarProbe() {
 }
 
 function taskbarMetrics() {
-  const display = screen.getPrimaryDisplay();
-  const bounds = display.bounds;
-  const workArea = display.workArea;
-  let edge = 'bottom';
-  let thickness = bounds.height - workArea.height;
-
-  if (workArea.y > bounds.y) {
-    edge = 'top';
-    thickness = workArea.y - bounds.y;
-  }
-
-  // Taskbar auto-hide or an unusual layout: assume the standard Windows height.
-  if (!Number.isFinite(thickness) || thickness < 24 || thickness > 120) {
-    edge = 'bottom';
-    thickness = TASKBAR_HEIGHT_FALLBACK;
-  }
-
-  return { display, bounds, edge, thickness };
+  const display = primaryDisplay();
+  // Never derive geometry from the sliding Shell_TrayWnd rect: during auto-hide
+  // that changes every sample and makes the widget jump up/down and rescale.
+  // The docked thickness/edge from ABM_GETTASKBARPOS stay constant instead.
+  return {
+    display,
+    bounds: display.bounds,
+    edge: taskbarEdge === 'top' ? 'top' : 'bottom',
+    thickness: clamp(taskbarDockThickness, 24, 120)
+  };
 }
 
 function taskbarBaseBounds() {
@@ -1074,7 +1126,9 @@ function taskbarBaseBounds() {
 
 function taskbarBounds() {
   const base = taskbarBaseBounds();
-  const display = screen.getDisplayMatching(base) || screen.getPrimaryDisplay();
+  // The widget is anchored to the primary taskbar, so the cached primary
+  // display is equivalent to a fresh getDisplayMatching() without the call.
+  const display = primaryDisplay();
   const position = normalizeTaskbarPosition((settings || DEFAULT_SETTINGS).taskbarPosition);
 
   // The slider spans the full usable taskbar width: 0 = right, 100 = left.
@@ -1096,6 +1150,7 @@ function positionTaskbar() {
   if (!taskbar || taskbar.isDestroyed()) return;
   const next = taskbarBounds();
   const current = taskbar.getBounds();
+  let moved = false;
   if (
     current.x !== next.x ||
     current.y !== next.y ||
@@ -1103,6 +1158,7 @@ function positionTaskbar() {
     current.height !== next.height
   ) {
     taskbar.setBounds(next);
+    moved = true;
   }
   const zoom = taskbarZoom(next.height);
   if (Math.abs(taskbarZoomValue - zoom) > 0.02) {
@@ -1113,16 +1169,19 @@ function positionTaskbar() {
       /* ignore */
     }
   }
-  if (popupOpen) positionPopup();
+  // Only a real bounds change needs to move the anchored menu. Realigning it
+  // on every show/focus event made the popup shift under the cursor.
+  if (moved && popupOpen) positionPopup();
 }
 
 function shouldShowTaskbar() {
   if (!settings || settings.taskbarWidgetEnabled === false) return false;
   if (process.platform !== 'win32') return true;
-  // Before the first probe reading (or if the helper stops responding) keep the
-  // widget visible rather than hiding it forever.
-  if (!taskbarProbeSeenAt || Date.now() - taskbarProbeSeenAt > 1200) return true;
-  return taskbarNativeVisible !== false;
+  // The probe reports on change only, so silence is normal. Only the last real
+  // reading may decide visibility; treating a quiet probe as "visible" made the
+  // widget linger over open windows after an auto-hide taskbar slid away.
+  if (taskbarNativeVisible === null) return true;
+  return taskbarNativeVisible;
 }
 
 function syncTaskbarVisibility() {
@@ -1133,6 +1192,9 @@ function syncTaskbarVisibility() {
   }
   positionTaskbar();
   if (!taskbar.isVisible()) {
+    // Clicks must land even when another app owns the foreground; the widget
+    // stays above it and never becomes mouse-transparent on a show cycle.
+    try { taskbar.setIgnoreMouseEvents(false); } catch { /* ignore */ }
     taskbar.showInactive();
     try {
       taskbar.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -1197,7 +1259,7 @@ function createTaskbar() {
 function popupBounds() {
   // The menu follows the real inline widget bounds, including the slider offset.
   const bar = taskbarBounds();
-  const display = screen.getDisplayMatching(bar) || screen.getPrimaryDisplay();
+  const display = primaryDisplay();
 
   // Center above the strip, then clamp so the wider menu never clips off-screen.
   const minX = display.bounds.x + 8;
@@ -1323,17 +1385,21 @@ function hidePopup(returnFocus = false) {
 }
 
 function focusPopup() {
-  // Focus must never delay the visible flip. Everything that can touch the
-  // Windows foreground lock runs after the current tick, once the menu is up.
+  // The widget press already gave this process foreground rights, so focusing
+  // the menu is enough. Never call app.focus({ steal: true }): it yanks the
+  // foreground back from the user's other app and adds a visible delay, and it
+  // is unnecessary when the main window is hidden in the tray. Focus work is
+  // deferred so it cannot delay the menu becoming visible and clickable.
   setImmediate(() => {
-    if (!popupOpen || !popup || popup.isDestroyed()) return;
+    if (!popupOpen || !popup || popup.isDestroyed()) {
+      popupOpening = false;
+      return;
+    }
     try { popup.setFocusable(true); } catch { /* ignore */ }
     try { popup.focus(); } catch { /* ignore */ }
-    setImmediate(() => {
-      if (!popupOpen || !popup || popup.isDestroyed() || popup.isFocused()) return;
-      try { app.focus({ steal: true }); } catch { /* ignore */ }
-      try { popup.focus(); } catch { /* ignore */ }
-    });
+    // Keep blur suppression until activation events have settled; clearing it
+    // before focus lands let a transient blur hide the menu we just opened.
+    setImmediate(() => { popupOpening = false; });
   });
 }
 
@@ -1347,8 +1413,9 @@ function showPopup() {
   clearPopupBlurTimer();
   popupOpen = true;
   popupOpening = true;
-  // Ignore only the transient blur raised while the window is being activated.
-  setImmediate(() => { popupOpening = false; });
+  // Align the menu with the widget's stable bounds before making it visible.
+  // focusPopup() clears popupOpening once activation has completed.
+  positionPopup();
   if (popupWarm) {
     if (!setPopupAlpha(1)) {
       popupWarm = false;
@@ -1489,23 +1556,9 @@ function createWindow() {
   win.once('ready-to-show', () => {
     mainReady = true;
     if (!startHidden) win.show();
-    syncTaskbarVisibility();
-    setTimeout(() => {
-      if (isQuitting) return;
-      syncTaskbarVisibility();
-    }, 300);
-  });
-
-  win.on('show', () => {
-    syncTaskbarVisibility();
-  });
-  win.on('hide', () => {
-    syncTaskbarVisibility();
-  });
-  win.on('minimize', () => {
-    syncTaskbarVisibility();
-  });
-  win.on('restore', () => {
+    // Taskbar visibility depends on the taskbar itself, not on the main window.
+    // Re-syncing on every show/hide/minimize/restore fought the auto-hide probe
+    // and repositioned the widget/menu repeatedly; remove that feedback loop.
     syncTaskbarVisibility();
   });
 
@@ -2118,6 +2171,10 @@ if (!singleInstance) {
     }, 9000);
 
     const scheduleDisplaySync = () => {
+      cachedPrimaryDisplay = null;
+      lastProbeKey = '';
+      taskbarDockThickness = TASKBAR_HEIGHT_FALLBACK;
+      taskbarEdge = 'bottom';
       clearTimeout(displaySyncTimer);
       displaySyncTimer = setTimeout(() => {
         positionTaskbar();
@@ -2129,10 +2186,11 @@ if (!singleInstance) {
       screen.on(eventName, scheduleDisplaySync);
     }
 
-    // Cheap safety net: getBounds/isVisible are only applied when they change.
+    // The fast probe drives show/hide directly and emits only on real changes;
+    // nothing needs a per-second re-check while it is running. This only covers
+    // the brief gap before it starts or after it restarts.
     setInterval(() => {
-      positionTaskbar();
-      syncTaskbarVisibility();
+      if (!isQuitting && !taskbarProbe) syncTaskbarVisibility();
     }, 1000);
 
     nativeTheme.on('updated', () => {
@@ -2159,6 +2217,9 @@ if (!singleInstance) {
   });
 
   app.on('window-all-closed', () => {
+    // The widget/menu are separate long-lived windows; closing the main window
+    // to the tray must never take the background process (and them) down.
+    if (isQuitting) return;
     if (process.platform !== 'darwin' && !settings.closeToTray) {
       app.quit();
     }

@@ -103,10 +103,12 @@ $hdr = @{
 $releaseBody = @"
 Salati $version
 
-- Made the inline Windows taskbar widget 100% transparent: no rounded box, tint, borders, outlines, shadows or hover/focus card fills — only the prayer labels and countdown float on the taskbar.
-- The transparent native window keeps no frame or shadow, while the entire text/time area, including gaps between columns, still opens the popup instantly on press.
-- Added a subtle text-shadow so the Arabic labels and numbers stay sharp on both dark and light taskbars, with no visible background panel.
-- Clean UTF-8 Arabic with zero mojibake, RTL layout intact, and a clean production build.
+- Fixed the up/down bounce and jitter near the taskbar. Widget geometry now comes from the stable docked appbar rectangle (ABM_GETTASKBARPOS, scaled to DIPs) instead of the sliding Auto-Hide rect, so no setBounds, zoom change or popup move runs on every 60 ms probe sample.
+- Added visibility hysteresis: the widget shows only after a real strip of the taskbar appears and hides only after it drops below a much smaller sliver. Hovering at the Auto-Hide edge can no longer flip show/hide repeatedly.
+- Removed redundant taskbar re-syncs from main-window show/hide/minimize/restore events and the 300 ms timer; they were repositioning the widget and menu for state changes that do not affect the taskbar.
+- Fixed the popup blur/focus race: blur suppression now lasts until activation finishes, and the menu is aligned once before opening, so the first click cannot open, instantly close, then reopen the menu.
+- Kept the widget fully transparent (text and times only, no box or border), theme-synced, clickable from other apps or while the main window is in the tray, with RTL Arabic, zero-lag updates and clean UTF-8.
+- Clean production build with zero mojibake.
 "@
 $releasePayload = @{
   tag_name = $tag
